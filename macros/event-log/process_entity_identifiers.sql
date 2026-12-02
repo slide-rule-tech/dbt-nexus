@@ -119,10 +119,11 @@
             _ingested_at
         from normalized
         {% if is_incremental() %}
-        -- Incremental mode: only rows ingested after the high-water mark.
-        -- Watermark is on ingestion time, never occurred_at -- late-arriving
-        -- events (old occurred_at, new _ingested_at) must still enter.
-        where _ingested_at > {{ nexus.nexus_incremental_watermark_literal('_ingested_at') }}
+        -- Incremental mode: rows at or above the run's cutoff, the earliest
+        -- unprocessed stamp among the base tables in this run (see
+        -- nexus_source_tables.sql). Always ingestion time, never occurred_at:
+        -- late-arriving events (old occurred_at, new _ingested_at) must enter.
+        where _ingested_at >= {{ nexus.nexus_run_cutoff_literal() }}
         -- Batch-level dedup: warehouse merges reject duplicate unique_key
         -- values within one batch.
         qualify row_number() over (

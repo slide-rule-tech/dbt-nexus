@@ -22,14 +22,18 @@
 --                          rows of the losers are re-pointed to the survivor
 --                          and recorded with resolution_reason='repointed'
 --
--- The emitted rows are the change-set (new + re-pointed) plus 'reobserved'
--- re-emissions of known identifiers seen in this batch. Reobserved rows
--- carry no new information -- they exist so every processed delta row is
--- covered by an emitted row bearing the batch watermark, guaranteeing
--- max(resolved_at_watermark) advances even on change-free batches (otherwise
--- steady-state batches of already-known identifiers would re-scan an
--- ever-growing delta forever). Entities untouched by the batch never appear,
--- so dbt's merge never touches their rows.
+-- The emitted rows are the change-set only (new + re-pointed). A known
+-- identifier seen again emits nothing, so re-reading a batch (after a failed
+-- run, or because another source in the run reaches further back) is a
+-- no-op and never overwrites a decision the log has not consumed yet.
+-- Entities untouched by the batch never appear, so dbt's merge never touches
+-- their rows.
+--
+-- Which rows are "the batch" comes from the source-tables cutoff
+-- (nexus_source_tables.sql), not from this table. `resolved_at_watermark`
+-- is only the decision clock nexus_resolution_log and the participants
+-- repoint leg read: the wall clock of the run that made the decision, so it
+-- always moves forward, whatever order the sources were built in.
 --
 -- Adapter-generic on purpose: the contracted graph is tiny, so plain joins
 -- plus a Jinja-unrolled min-label propagation work on every warehouse -- no
@@ -46,16 +50,16 @@
    keep their first sighting's _ingested_at), so probe the delta with one
    cheap count and emit a schema-preserving empty change-set when there is
    nothing to do. #}
-{# The watermark is fetched once at render time and inlined as a literal
+{# The run's cutoff is fetched once at render time and inlined as a literal
    everywhere (probe, delta filters): BigQuery only reliably prunes
    partitions on constant predicates, and a single read also guarantees the
    probe and the body agree on the cutoff. #}
-{% set wm_literal = nexus.nexus_incremental_watermark_literal('resolved_at_watermark') %}
+{% set wm_literal = nexus.nexus_run_cutoff_literal() %}
 {% set delta_probe_sql %}
   select count(*) from {{ ref(identifiers_table) }} ei
   where ei.entity_type = '{{ entity_type }}'
     and ei.identifier_value is not null
-    and ei._ingested_at > {{ wm_literal }}
+    and ei._ingested_at >= {{ wm_literal }}
 {% endset %}
 {% if execute %}
   {% set delta_rows = run_query(delta_probe_sql).columns[0].values()[0] %}
@@ -85,11 +89,7 @@ delta_identifiers as (
   from {{ ref(identifiers_table) }} ei
   where ei.entity_type = '{{ entity_type }}'
     and ei.identifier_value is not null
-    and ei._ingested_at > {{ wm_literal }}
-),
-
-batch_watermark as (
-  select max(_ingested_at) as wm from delta_identifiers
+    and ei._ingested_at >= {{ wm_literal }}
 ),
 
 delta_edges as (
@@ -97,7 +97,7 @@ delta_edges as (
   from {{ ref(edges_table) }} e
   where e.entity_type_a = '{{ entity_type }}'
     and e.entity_type_b = '{{ entity_type }}'
-    and e._ingested_at > {{ wm_literal }}
+    and e._ingested_at >= {{ wm_literal }}
 ),
 
 -- Contraction: every distinct identifier in the batch becomes a graph node.
@@ -317,44 +317,12 @@ repointed_rows as (
     on l.loser_entity_id = t.{{ entity_type }}_id
 ),
 
--- Change-set part 3: watermark advancement. A batch whose identifiers are
--- all already known and produce no merges (the steady-state common case:
--- the same people showing up again) would emit nothing, so
--- max(resolved_at_watermark) would never advance and every subsequent run
--- would re-scan an ever-growing delta. Re-emit the existing mapping rows of
--- known identifiers observed in this batch -- unchanged except
--- resolution_reason='reobserved' and the fresh watermark. Bounded by batch
--- size. Excluded from nexus_resolution_log (observation is not a resolution
--- decision). Loser-entity rows are excluded here because repointed_rows
--- already re-emits them.
-reobserved_rows as (
-  select
-    t.{{ entity_type }}_id as entity_id,
-    t.identifier_type,
-    t.identifier_value,
-    t.event_id,
-    'reobserved' as resolution_reason,
-    cast(null as {{ dbt.type_string() }}) as previous_entity_id
-  from {{ this }} t
-  join delta_nodes dn
-    on dn.identifier_type = t.identifier_type
-    and dn.identifier_value = t.identifier_value
-  where dn.entity_id is not null
-    and not exists (
-      select 1 from losers l
-      where l.loser_entity_id = t.{{ entity_type }}_id
-    )
-),
-
 changes as (
   select entity_id, identifier_type, identifier_value, event_id, resolution_reason, previous_entity_id
   from new_identifier_rows
   union all
   select entity_id, identifier_type, identifier_value, event_id, resolution_reason, previous_entity_id
   from repointed_rows
-  union all
-  select entity_id, identifier_type, identifier_value, event_id, resolution_reason, previous_entity_id
-  from reobserved_rows
 )
 
 select
@@ -367,7 +335,7 @@ select
   true as existing_{{ entity_type }},
   resolution_reason,
   previous_entity_id,
-  (select wm from batch_watermark) as resolved_at_watermark
+  cast({{ dbt.current_timestamp() }} as {{ dbt.type_timestamp() }}) as resolved_at_watermark
 from changes
 
 {% endmacro %}

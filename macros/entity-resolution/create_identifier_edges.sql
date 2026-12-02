@@ -25,11 +25,11 @@
 with unpivoted as (
   select * from {{ ref(identifiers_table) }}
   {% if is_incremental() %}
-  -- Incremental mode: only identifier rows ingested after the high-water
-  -- mark. Both endpoints of an edge come from the same event (same edge_id),
+  -- Incremental mode: identifier rows at or above the run's cutoff (see
+  -- nexus_source_tables.sql). Both endpoints of an edge come from the same event (same edge_id),
   -- so they always arrive in the same batch -- filtering the unpivoted rows
   -- filters whole edges, never half of one.
-  where _ingested_at > {{ nexus.nexus_incremental_watermark_literal('_ingested_at') }}
+  where _ingested_at >= {{ nexus.nexus_run_cutoff_literal() }}
   {% endif %}
 ),
 
@@ -123,10 +123,9 @@ from edges_with_total_connection_counts
 where
   {% if is_incremental() %}
   -- An edge re-derived from a new event may already exist (same identifier
-  -- pair seen before via a different event). Keep the first sighting: its
-  -- _ingested_at must stay put so the resolver's watermark treats the edge
-  -- as already absorbed. Re-inserting would be harmless (idempotent no-op
-  -- downstream) but wasteful.
+  -- pair seen before via a different event, or this run is re-reading rows
+  -- an earlier run already took). Keep the first sighting. Re-inserting
+  -- would be harmless (idempotent no-op downstream) but wasteful.
   not exists (
     select 1
     from {{ this }} existing

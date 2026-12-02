@@ -116,11 +116,11 @@ EXPECT = {
     },
     "reobserved_watermark": {
         # batch 2 re-observes known identifiers only: no resolution changes,
-        # but the watermark MUST advance (regression test for the
-        # 'reobserved' fix); batch 3 births a singleton
+        # but the base table's processed mark MUST advance, or every later
+        # run would re-read an ever-growing delta; batch 3 births a singleton
         "entities": {"person": 2},
         "log": {"born": 1, "accreted": 0, "repointed": 0},
-        "watermark_advances_every_step": True,
+        "processed_mark_advances_every_step": True,
     },
     "out_of_order": {
         # batch 2 delivers an event that OCCURRED before batch 1's event:
@@ -220,6 +220,11 @@ def snapshot(db_path):
         "previous_entity_id from main.nexus_resolution_log order by 1",
     )
     state["log"] = {r[0] for r in state["log_rows"]}
+    # the base tables' processed marks (nexus_source_tables): where the next
+    # run's cutoff starts
+    state["processed"] = query(
+        db_path, "select max(processed_through_ingested_at) from main.nexus_source_tables"
+    )[0][0]
     return state
 
 
@@ -321,13 +326,12 @@ def run_scenario(scenario, steps):
         curr = snapshot(db_path)
         if prev is not None:
             assert_sequence_invariants(prev, curr, db_path, scenario, label)
-            if exp.get("watermark_advances_every_step"):
-                for etype in ("person",):
-                    check(
-                        curr["wm"][etype] > prev["wm"][etype],
-                        f"[{label}] watermark did not advance: "
-                        f"{prev['wm'][etype]} -> {curr['wm'][etype]}",
-                    )
+            if exp.get("processed_mark_advances_every_step"):
+                check(
+                    curr["processed"] > prev["processed"],
+                    f"[{label}] processed mark did not advance: "
+                    f"{prev['processed']} -> {curr['processed']}",
+                )
         log(f"step {n}/{len(steps)} @ {ts}: run + tests green", 1)
         prev = curr
 

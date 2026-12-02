@@ -55,7 +55,7 @@
             _ingested_at
         from standardized
         {% if is_incremental() %}
-        where _ingested_at > {{ nexus.nexus_incremental_watermark_literal('_ingested_at') }}
+        where _ingested_at >= {{ nexus.nexus_run_cutoff_literal() }}
         qualify row_number() over (partition by event_measurement_id order by _ingested_at desc) = 1
         {% endif %}
     {% else %}

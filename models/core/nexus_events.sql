@@ -10,7 +10,7 @@
 {{ nexus.nexus_incremental_upgrade_guard(['_ingested_at', 'event_id']) }}
 
 {# Partitioning stays on occurred_at (downstream reads prune on event time).
-   The incremental watermark predicate prunes the UPSTREAM source finals,
+   The incremental cutoff predicate prunes the UPSTREAM source finals,
    which are partitioned on _ingested_at — this table's own scan cost is the
    merge target only. #}
 
@@ -163,13 +163,15 @@ SELECT
     current_timestamp() as _processed_at
 FROM unioned
 {% if is_incremental() %}
-{# One watermark, read once. A retraction re-enters the batch on its own
-   clock: a source may stamp `_deleted_at` without touching `_ingested_at`,
-   and the row must still land so the tombstone reaches this table. #}
-{% set watermark = nexus.nexus_incremental_watermark_literal('_ingested_at') %}
-WHERE _ingested_at > {{ watermark }}
+{# New rows: at or above the run's cutoff, the earliest unprocessed stamp
+   among the base tables in this run (nexus_source_tables.sql). A
+   retraction re-enters on its own clock: a source may stamp `_deleted_at`
+   without touching `_ingested_at`, and the row must still land so the
+   tombstone reaches this table. That leg keeps this table's own high-water
+   mark, read once. #}
+WHERE _ingested_at >= {{ nexus.nexus_run_cutoff_literal() }}
 {% if '_deleted_at' in all_columns %}
-   OR _deleted_at > {{ watermark }}
+   OR _deleted_at > {{ nexus.nexus_incremental_watermark_literal('_ingested_at') }}
 {% endif %}
 QUALIFY row_number() OVER (
     PARTITION BY event_id

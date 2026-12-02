@@ -43,7 +43,8 @@ the harness has two layers:
    - **log append-only**
    - **idempotency**: re-running the final step changes nothing
    - **empty batch** is a clean no-op (scenarios with `empty_final_step`)
-   - **watermark advancement** on change-free batches (`reobserved` fix)
+   - **processed-mark advancement** on change-free batches (the base
+     table's mark in `nexus_source_tables` moves even when nothing resolves)
 
 2. **`tests/*.sql`** (tag `it_invariant`) assert state invariants after
    every step, most importantly **partition equality**: the incremental

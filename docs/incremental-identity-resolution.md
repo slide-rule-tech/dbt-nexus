@@ -155,14 +155,93 @@ Two consequences with teeth:
    still orders by `occurred_at`, read off the rows — so those semantics are
    also arrival-order-independent.
 
+#### Where the watermark lives: `nexus_source_tables`
+
+`_ingested_at` is the only watermark clock, and it is tracked **per source
+base table**, not per core model. Through v0.15 every incremental core model
+asked its own table for `max(_ingested_at)`. That one value was shared by
+every source, so a run that rebuilt only some sources moved it forward, and
+rows from the other sources that had landed earlier but were modelled later
+fell behind it and were dropped.
+
+The package now keeps one row per source + base table
+(`macros/config/nexus_source_tables.sql`). It is the freshness table and the
+watermark state in one:
+
+| column | meaning | written |
+| --- | --- | --- |
+| `latest_ingested_at` | newest `_ingested_at` the base held | when the base runs |
+| `earliest_unprocessed_ingested_at` | stamp of the first row above the processed mark; null = caught up | when the base runs; cleared when the run succeeds |
+| `processed_through_ingested_at` | newest `_ingested_at` fully processed through the incremental core | when the run succeeds |
+| `latest_job_completed_at` | wall clock of that run; reference only, never compared with row stamps | when the run succeeds |
+
+Three moments:
+
+1. **A base model runs.** Its post-hook, `nexus_track_source_table('<source>')`,
+   records what the base holds and where its unprocessed rows start.
+2. **A core model compiles.** `nexus_run_cutoff_literal()` returns the
+   earliest `earliest_unprocessed_ingested_at` among the base tables that ran
+   in this invocation, and the model reads `_ingested_at >= cutoff`. A base
+   that did not run is ignored: its source finals were not rebuilt, and its
+   own next run reaches back to its own mark. A daily source therefore never
+   holds an hourly run back, and an hourly run never moves a daily source's
+   mark. Nothing pending means the model reads nothing.
+3. **The run ends.** The package's `on-run-end` hook moves a base table's
+   processed mark forward only if its whole chain succeeded in this
+   invocation: the base, every model between it and the core, and every
+   incremental core model downstream of it. A failure, a skip, or a selection
+   that stopped short leaves the row alone, and the next run re-reads from the
+   same place. Every merge in the core is idempotent, so re-reading is safe.
+   A base that feeds no incremental core model is marked as soon as it runs.
+
+This is the control-table pattern (one cursor per input, advanced only when
+the consumer's write commits) combined with the stream-processing low
+watermark (a union reads from the minimum of its inputs).
+
+**Setup in a consuming project**: add the hook to each source's base models,
+using the source's name from `vars.nexus.sources`:
+
+```yaml
+models:
+  my_project:
+    sources:
+      shopify:
+        base:
+          +post-hook: "{{ nexus.nexus_track_source_table('shopify') }}"
+```
+
+The run fails, naming the source, if an enabled source has no tracked base
+table. The state lives in the target schema: an append-only
+`nexus_source_table_log` and the `nexus_source_tables` view over it, both
+created by the package's `on-run-start` hook.
+
+**The rule for source models**: a derived row carries the **greatest**
+`_ingested_at` of the base rows it was built from. That is what guarantees
+any row affected by new data sits at or above the cutoff. An incremental
+source model that reads one base table can filter on that base's mark with
+`nexus_source_table_watermark_literal(ref('<base>'))`.
+
+**Turning it on over an existing incremental deployment**: the first time a
+source is tracked, its base tables start their processed mark at that
+source's newest stamp already in the core, so history is not re-read. A base
+table added later to a source that is already tracked starts with no mark:
+its whole history is unprocessed, and the first run that includes it reaches
+back and takes it.
+
+**Assumptions**: one dbt run per project at a time, and no load is writing a
+base table while dbt reads it.
+
 ## 3. The algorithm (one incremental run of the resolver)
 
 State carried between runs: the resolved mapping itself (`{{ this }}`).
 Nothing else is read from prior runs.
 
-1. **Delta.** Identifier rows and edges with `_ingested_at >` the max
-   watermark already absorbed into `{{ this }}`. Both are needed: a
-   single-identifier event produces no edge but must still mint or accrete.
+1. **Delta.** Identifier rows and edges with `_ingested_at >=` the run's
+   cutoff (§2.6). Both are needed: a single-identifier event produces no edge
+   but must still mint or accrete. The delta can include rows an earlier run
+   already took (another source in the run reaches further back, or the
+   earlier run failed part-way); they are known identifiers and fall out in
+   step 2.
 2. **Lookup.** Left-join every delta identifier against the prior mapping.
    Each node is *known* (has an entity_id) or *new*.
 3. **Contract.** Build the dirty graph: node key = entity_id for known
@@ -186,19 +265,14 @@ Nothing else is read from prior runs.
 6. **Emit the change-set**: new identifier rows (`born` / `accreted`) plus
    re-pointed loser rows (`repointed`, with `previous_entity_id`). Untouched
    entities never appear; dbt's merge never touches their rows.
-7. **Re-emit observations** (`reobserved`): known identifiers seen in this
-   batch whose entity didn't change get their existing mapping row re-emitted
-   unchanged except for the reason and a fresh watermark. This carries no new
-   information — it exists so that *every* processed delta row is covered by
-   an emitted row bearing the batch watermark. Without it, a steady-state
-   batch of already-known identifiers (the common case: the same people
-   showing up again) would emit nothing, `max(resolved_at_watermark)` would
-   stagnate, and every subsequent run would re-scan an ever-growing delta.
-   Bounded by batch size; excluded from the resolution log.
-8. **Stamp** every emitted row with `resolved_at_watermark = max(_ingested_at)`
-   of the delta — deterministic (no `now()`), so re-runs are idempotent and
-   the log has a clean cursor. Steps 6–8 together guarantee the watermark
-   advances past the full processed delta on every non-empty run.
+7. **Stamp** every emitted row with `resolved_at_watermark` = the wall clock
+   of the run. This is the decision clock that `nexus_resolution_log` and
+   the participants repoint leg read. It is deliberately not derived from
+   `_ingested_at`: sources are built in any order, so a later run can
+   resolve rows with older stamps than an earlier run did, and the log's
+   cursor must still see those decisions as newer. A known identifier seen
+   again emits nothing, so re-reading a batch never overwrites a decision
+   the log has not consumed yet.
 
 Properties that fall out: empty delta → no-op; duplicate/overlapping batches
 → no-ops (safe under at-least-once delivery and sloppy lookbacks); first run
@@ -255,9 +329,9 @@ monotonicity + idempotency make the worst case a redundant no-op.
 - **Full path** (table mode, first run, `--full-refresh`): the existing
   adapter-dispatched whole-graph traversal, now emitting three additional
   columns: `resolution_reason='full_resolution'`, `previous_entity_id=null`,
-  and `resolved_at_watermark=` the global ingestion high-water mark at
-  resolution time (so a subsequent incremental run starts exactly where the
-  full resolution left off).
+  and `resolved_at_watermark=` the wall clock of the run (the same decision
+  clock the incremental path stamps, so the log's cursor keeps moving
+  forward across full and incremental runs).
 - **Incremental path**: `incremental_resolve_identifiers()` implements §3.
   `unique_key=['identifier_type','identifier_value']`; the merge strategy
   overwrites re-pointed rows in place. The macro is adapter-generic — the
@@ -269,10 +343,11 @@ monotonicity + idempotency make the worst case a redundant no-op.
 `nexus_resolution_log` (built only when the flag is on): append-only record
 of every resolution decision, unioned across ER entity types, cursored on
 `resolved_at_watermark`. This is the merge log, the downstream invalidation
-stream, and the outbound alias protocol, in one artifact. `reobserved` rows
-never enter it — observation is watermark bookkeeping, not a resolution
-decision (and the cursor stays safe across reobserved-only batches because
-batch watermarks are strictly increasing).
+stream, and the outbound alias protocol, in one artifact. The cursor is safe
+because every decision is stamped with the wall clock of the run that made
+it (§3 step 7). (`reobserved` rows, emitted through v0.15 as watermark
+bookkeeping, are gone; the log still filters them out of tables built
+before.)
 
 It is also the **first table in the package that cannot be rebuilt from
 source data**: it records the history of what the pipeline concluded and
@@ -311,18 +386,18 @@ DAG invocation as the resolver (the default `dbt run` does).
 
 ### 4.7 Known edge cases and assumptions
 
-- **Watermark boundary ties.** The delta predicate is strictly `>`. If a
-  loader stamps many rows with one `_ingested_at` and dbt runs mid-load, the
-  stragglers sharing the boundary timestamp are skipped. Mitigations: run
-  after loads complete, or add a lookback (reprocessing is idempotent).
-  A configurable lookback is future work.
+- **A load still writing during a run.** The cutoff is taken with `>=` from
+  the first unprocessed stamp, so rows sharing a stamp are never split. The
+  remaining case is a load that commits rows into a base table, with a stamp
+  at or below one dbt has already read, while dbt is reading it: those rows
+  land behind the processed mark. Run dbt after loads complete.
 - **`_ingested_at` is a hard, all-or-nothing requirement across ER
-  sources.** The core union keeps ONE watermark across every
-  `entities: true` source, so the discipline is collective: a source
-  emitting rows *behind* the shared watermark silently loses them (the
-  backfill case — why an `occurred_at` fallback is forbidden in incremental
-  mode), and a source stamping *ahead* of real time (`now()` stamps, clock
-  skew) drags the watermark past every OTHER source's upcoming rows.
+  sources.** Each base table has its own mark (§2.6), so one source can no
+  longer move another's watermark. Within a source the discipline still
+  holds: a row emitted *behind* its base table's processed mark is silently
+  lost (the backfill case — why an `occurred_at` fallback is forbidden in
+  incremental mode), and a derived row must carry the greatest
+  `_ingested_at` of the base rows it was built from.
   Enforcement is two-layered: `process_entity_identifiers` fails at compile
   time naming any enabled ER source whose identifiers model lacks the
   column, and the packaged
@@ -334,27 +409,21 @@ DAG invocation as the resolver (the default `dbt run` does).
   be truthful. For static/seed sources with no loader timestamp, stamp a
   **data-vintage literal** (e.g. the export date, held in a var) and bump it
   when the data changes — every row is re-offered and monotonicity makes
-  that an idempotent no-op for already-absorbed rows. Package sources:
+  that an idempotent no-op for already-absorbed rows. The literal belongs in
+  the source's base model, so the base table can be tracked like any other. Package sources:
   gmail/google_calendar comply; segment does not yet (`segment_events`
   stamps `current_timestamp()` and the identifiers unpivot drops the column
   entirely) — enabling segment with incremental mode fails loudly until its
   real `loaded_at`/`received_at` is threaded through.
-- **The edges table's watermark can idle on pair-free batches.** A batch
-  containing only single-identifier events produces no edges, so the edge
-  model's own high-water mark doesn't advance and those identifier rows are
-  re-scanned by the edge self-join on subsequent runs until a batch with
-  pairs arrives. Benign: the anti-join makes re-derivation a no-op, rows from
-  different events never share an `edge_id` (no spurious cross-batch edges),
-  and the resolver's watermark advances independently via `reobserved` rows.
 - **`max_recursion` semantics change** in incremental mode: it bounds
   within-batch chain diameter over the contracted graph (small), not
   historical component diameter. The default of 5 is generous; a chain of >5
   distinct entities/identifiers linked in one batch would under-merge (the
   next batch touching them heals it, but don't rely on that — raise the var
   if batches are huge).
-- **BigQuery pruning needs literals and a rebuild.** Watermark predicates
+- **BigQuery pruning needs literals and a rebuild.** Cutoff predicates
   are inlined as timestamp literals fetched at render time
-  (`nexus_incremental_watermark_literal`) because BigQuery only reliably
+  (`nexus_run_cutoff_literal`) because BigQuery only reliably
   prunes partitions on constants — a scalar-subquery watermark forces a
   full scan every run. The incremental tables carry
   `partition_by(month(_ingested_at | resolved_at_watermark))` +
@@ -562,12 +631,13 @@ bug where thread events froze at first sight).
 - **Outbox consumers**: per-consumer cursors over the resolution log for
   webhooks / reverse-ETL merge calls (trait-change events belong to the same
   pattern once traits are incremental).
-- **Configurable watermark lookback** for loaders with coarse `_ingested_at`.
-- **Per-source watermarks in the core union**, containing a lagging or
-  clock-skewed source's blast radius to itself instead of the shared clock —
-  only fully effective if also threaded through the resolver's watermark,
-  which needs per-source bookkeeping in the mapping; until then, truthful
-  wall-clock stamps are the enforced assumption.
+- **Per-source cutoffs inside the core.** The run uses one cutoff, the
+  earliest among the base tables in it. The core tables carry `source`, so
+  each source could be read from its own cutoff instead, which would shrink
+  the re-read when one source in a run reaches much further back than the
+  others.
+- **Retractions on scoped runs.** The `_deleted_at` leg of `nexus_events`
+  still reads from that table's own high-water mark.
 - **Segment `_ingested_at` compliance**: thread `loaded_at`/`received_at`
   through `segment_events` and the identifiers unpivot, validated against a
   real segment warehouse.

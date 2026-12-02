@@ -49,11 +49,10 @@ select
     resolution_reason,
     resolved_at_watermark
 from changes
--- 'reobserved' rows are watermark bookkeeping (a known identifier seen
--- again), not resolution decisions -- they never enter the log. Safe with
--- the watermark cursor below: batch watermarks are strictly increasing, so
--- a later loggable batch always clears a cursor left behind by
--- reobserved-only batches.
+-- Cursor: the resolver stamps every decision with the wall clock of the run
+-- that made it (resolved_at_watermark), so later decisions always sort after
+-- earlier ones, whatever order the sources were built in. 'reobserved' rows
+-- are no longer emitted; the filter stays for tables built before v0.16.
 where resolution_reason != 'reobserved'
 {% if is_incremental() %}
   and resolved_at_watermark > {{ nexus.nexus_incremental_watermark_literal('resolved_at_watermark') }}

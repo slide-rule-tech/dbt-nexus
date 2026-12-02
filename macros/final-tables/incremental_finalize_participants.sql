@@ -11,8 +11,9 @@
   own). Ids stay unique; parity checks compare on the DISTINCT grain.
 #}
 
-{# Append leg (ER types): new-event participant rows, watermark on the
-   entity-identifiers ingestion clock. #}
+{# Append leg (ER types): new-event participant rows, from identifier rows
+   at or above the run's cutoff (nexus_source_tables.sql). Re-offered rows
+   merge on entity_participant_id. #}
 {% macro incremental_finalize_participants(entity_type) %}
 with resolved_identifiers as (
   select * from {{ ref('nexus_resolved_' ~ entity_type ~ '_identifiers') }}
@@ -21,7 +22,7 @@ entity_identifiers as (
   select * from {{ ref('nexus_entity_identifiers') }}
   where entity_type = '{{ entity_type }}'
   {% if is_incremental() %}
-    and _ingested_at > {{ nexus.nexus_incremental_watermark_literal('_ingested_at') }}
+    and _ingested_at >= {{ nexus.nexus_run_cutoff_literal() }}
   {% endif %}
 ),
 joined as (
@@ -82,7 +83,7 @@ with entity_identifiers as (
   select * from {{ ref('nexus_entity_identifiers') }}
   where entity_type = '{{ entity_type }}'
   {% if is_incremental() %}
-    and _ingested_at > {{ nexus.nexus_incremental_watermark_literal('_ingested_at') }}
+    and _ingested_at >= {{ nexus.nexus_run_cutoff_literal() }}
   {% endif %}
 ),
 registered_entities as (

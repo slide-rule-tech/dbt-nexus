@@ -32,6 +32,16 @@ models:
   nexus:
     +tags: ["nexus"]
 
+# Source-table watermarks for incremental mode (macros/config/
+# nexus_source_tables.sql). Both hooks are no-ops unless
+# vars.nexus.incremental.enabled is true. dbt runs a package's run hooks in
+# every project that installs it.
+on-run-start:
+  - "{{ nexus.nexus_source_table_log_ddl() }}"
+  - "{{ nexus.nexus_source_tables_view_ddl() }}"
+on-run-end:
+  - "{{ nexus.nexus_mark_sources_processed(results) }}"
+
 seeds:
   nexus:
     demo-raw:

@@ -1,10 +1,8 @@
 {{ config(materialized='table') }}
 
--- The simulated-clock source shim. The entire scenario lives in the seed;
--- this model exposes only the slice "ingested" so far. The runner advances
--- it_now across dbt invocations to simulate batches arriving. A table (not
--- incremental!) on purpose: it plays the role of the raw source, which the
--- package's incremental models watermark against.
+-- The source final over the simulated-clock base (it_base_identifier_rows).
+-- A table (not incremental!) on purpose: it is rebuilt in full every run,
+-- and the package's incremental models read it from the run's cutoff.
 select
     entity_identifier_id,
     event_id,
@@ -16,6 +14,4 @@ select
     source,
     occurred_at,
     _ingested_at
-from {{ ref('it_identifier_rows') }}
-where scenario = '{{ var("it_scenario") }}'
-  and _ingested_at <= cast('{{ var("it_now") }}' as timestamp)
+from {{ ref('it_base_identifier_rows') }}
