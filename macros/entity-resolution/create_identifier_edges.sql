@@ -75,7 +75,7 @@ deduplicated_edges as (
     source,
     _ingested_at,
     edge_uniqueness_hash,
-    row_number() over (partition by edge_uniqueness_hash order by edge_uniqueness_hash) as rn
+    row_number() over (partition by edge_uniqueness_hash order by edge_uniqueness_hash{% if target.type == 'postgres' %}, _ingested_at asc nulls first, edge_id collate "C"{% endif %}) as rn
   from raw_edges
 ),
 
@@ -83,13 +83,13 @@ edges_with_connection_counts as (
   select
     de.*,
     -- Count connections for identifier_a (how many different identifier_value_b it connects to)
-    count(distinct de.identifier_value_b) over (
+    {% if target.type == 'postgres' %}{{ nexus.pg_count_distinct_over('de.identifier_value_b', 'de.source, de.entity_type_a, de.identifier_type_a, de.identifier_value_a') }}{% else %}count(distinct de.identifier_value_b) over (
       partition by de.source, de.entity_type_a, de.identifier_type_a, de.identifier_value_a
-    ) as connections_a_per_source,
+    ){% endif %} as connections_a_per_source,
     -- Count connections for identifier_b (how many different identifier_value_a it connects to)
-    count(distinct de.identifier_value_a) over (
+    {% if target.type == 'postgres' %}{{ nexus.pg_count_distinct_over('de.identifier_value_a', 'de.source, de.entity_type_b, de.identifier_type_b, de.identifier_value_b') }}{% else %}count(distinct de.identifier_value_a) over (
       partition by de.source, de.entity_type_b, de.identifier_type_b, de.identifier_value_b
-    ) as connections_b_per_source
+    ){% endif %} as connections_b_per_source
   from deduplicated_edges de
   where de.rn = 1
 ),
@@ -98,13 +98,13 @@ edges_with_total_connection_counts as (
   select
     ewc.*,
     -- Total connections for identifier_a across all sources
-    count(distinct ewc.identifier_value_b) over (
+    {% if target.type == 'postgres' %}{{ nexus.pg_count_distinct_over('ewc.identifier_value_b', 'ewc.entity_type_a, ewc.identifier_type_a, ewc.identifier_value_a') }}{% else %}count(distinct ewc.identifier_value_b) over (
       partition by ewc.entity_type_a, ewc.identifier_type_a, ewc.identifier_value_a
-    ) as connections_a_total,
+    ){% endif %} as connections_a_total,
     -- Total connections for identifier_b across all sources
-    count(distinct ewc.identifier_value_a) over (
+    {% if target.type == 'postgres' %}{{ nexus.pg_count_distinct_over('ewc.identifier_value_a', 'ewc.entity_type_b, ewc.identifier_type_b, ewc.identifier_value_b') }}{% else %}count(distinct ewc.identifier_value_a) over (
       partition by ewc.entity_type_b, ewc.identifier_type_b, ewc.identifier_value_b
-    ) as connections_b_total
+    ){% endif %} as connections_b_total
   from edges_with_connection_counts ewc
 )
 

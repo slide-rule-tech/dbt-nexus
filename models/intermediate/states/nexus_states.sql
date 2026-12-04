@@ -30,7 +30,7 @@ WITH unioned AS (
             {% set state_cols = introspected | map(attribute='name') | map('lower') | list %}
         {% endif %}
         SELECT
-            {{ nexus.create_nexus_id('state', ['entity_id', 'state_name', 'state_entered_at', 'trigger_event_id']) }} AS state_id,
+            {% if target.type == 'postgres' %}{#- Postgres: the instant is written out in UTC before it is hashed. A bare timestamptz::text follows the SESSION's TimeZone, so the same row would get a different id from a session that is not UTC. In UTC this is exactly the text Postgres (and BigQuery) print: 'YYYY-MM-DD HH:MM:SS[.f]+00'. -#}{{ nexus.create_nexus_id('state', ['entity_id', 'state_name', "((state_entered_at at time zone 'UTC')::text || '+00')", 'trigger_event_id']) }}{% else %}{{ nexus.create_nexus_id('state', ['entity_id', 'state_name', 'state_entered_at', 'trigger_event_id']) }}{% endif %} AS state_id,
             entity_id,
             entity_type,
             state_name,

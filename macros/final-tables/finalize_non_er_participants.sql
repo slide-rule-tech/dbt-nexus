@@ -44,11 +44,11 @@ from joined
 group by event_id, entity_id, role
 {% else %}
 select
-  cast(null as string) as entity_participant_id,
-  cast(null as string) as entity_type,
-  cast(null as string) as event_id,
-  cast(null as string) as entity_id,
-  cast(null as string) as role,
+  cast(null as {{ nexus.string_type() }}) as entity_participant_id,
+  cast(null as {{ nexus.string_type() }}) as entity_type,
+  cast(null as {{ nexus.string_type() }}) as event_id,
+  cast(null as {{ nexus.string_type() }}) as entity_id,
+  cast(null as {{ nexus.string_type() }}) as role,
   cast(null as timestamp) as occurred_at
 where 1 = 0
 {% endif %}

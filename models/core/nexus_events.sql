@@ -48,30 +48,30 @@
 {% if target.type == 'snowflake' %}
     {% set column_overrides = {
         'EVENT_ID': dbt.type_string(),
-        'OCCURRED_AT': dbt.type_timestamp(),
+        'OCCURRED_AT': nexus.type_timestamp(),
         'EVENT_NAME': dbt.type_string(),
         'EVENT_DESCRIPTION': dbt.type_string(),
         'EVENT_TYPE': dbt.type_string(),
         'SIGNIFICANCE': dbt.type_float(),
         'SOURCE': dbt.type_string(),
         'SOURCE_TABLE': dbt.type_string(),
-        '_INGESTED_AT': dbt.type_timestamp(),
-        '_DELETED_AT': dbt.type_timestamp(),
-        '_PROCESSED_AT': dbt.type_timestamp()
+        '_INGESTED_AT': nexus.type_timestamp(),
+        '_DELETED_AT': nexus.type_timestamp(),
+        '_PROCESSED_AT': nexus.type_timestamp()
     } %}
 {% else %}
     {% set column_overrides = {
         'event_id': dbt.type_string(),
-        'occurred_at': dbt.type_timestamp(),
+        'occurred_at': nexus.type_timestamp(),
         'event_name': dbt.type_string(),
         'event_description': dbt.type_string(),
         'event_type': dbt.type_string(),
         'significance': dbt.type_float(),
         'source': dbt.type_string(),
         'source_table': dbt.type_string(),
-        '_ingested_at': dbt.type_timestamp(),
-        '_deleted_at': dbt.type_timestamp(),
-        '_processed_at': dbt.type_timestamp()
+        '_ingested_at': nexus.type_timestamp(),
+        '_deleted_at': nexus.type_timestamp(),
+        '_processed_at': nexus.type_timestamp()
     } %}
 {% endif %}
 
@@ -124,7 +124,7 @@
         {% if desired_col.type == 'float' %}
             {% do final_column_overrides.update({col_key: dbt.type_float()}) %}
         {% elif desired_col.type == 'timestamp' %}
-            {% do final_column_overrides.update({col_key: dbt.type_timestamp()}) %}
+            {% do final_column_overrides.update({col_key: nexus.type_timestamp()}) %}
         {% else %}
             {% do final_column_overrides.update({col_key: dbt.type_string()}) %}
         {% endif %}
@@ -141,7 +141,7 @@ WITH unioned AS (
     ) }}
 )
 
-SELECT
+SELECT{% if target.type == 'postgres' and is_incremental() %} {{ nexus.distinct_on('event_id') }}{% endif %}
     {# Select available columns and add NULLs for missing ones #}
     {% set processed_columns = [] %}
     {% for desired_col in desired_columns -%}
@@ -152,7 +152,7 @@ SELECT
                 {% if desired_col.type == 'float' %}
                     {% do processed_columns.append('CAST(NULL AS ' ~ dbt.type_float() ~ ') AS ' ~ desired_col.name.lower()) %}
                 {% elif desired_col.type == 'timestamp' %}
-                    {% do processed_columns.append('CAST(NULL AS ' ~ dbt.type_timestamp() ~ ') AS ' ~ desired_col.name.lower()) %}
+                    {% do processed_columns.append('CAST(NULL AS ' ~ nexus.type_timestamp() ~ ') AS ' ~ desired_col.name.lower()) %}
                 {% else %}
                     {% do processed_columns.append('CAST(NULL AS ' ~ dbt.type_string() ~ ') AS ' ~ desired_col.name.lower()) %}
                 {% endif %}
@@ -160,7 +160,7 @@ SELECT
         {% endif %}
     {% endfor %}
     {{ processed_columns | join(',\n    ') }},
-    current_timestamp() as _processed_at
+    {{ nexus.now() }} as _processed_at
 FROM unioned
 {% if is_incremental() %}
 {# One watermark, read once. A retraction re-enters the batch on its own
@@ -171,8 +171,8 @@ WHERE _ingested_at > {{ watermark }}
 {% if '_deleted_at' in all_columns %}
    OR _deleted_at > {{ watermark }}
 {% endif %}
-QUALIFY row_number() OVER (
+{% if target.type == 'postgres' %}{{ nexus.first_row_order_by('event_id', '_ingested_at desc' ~ (', _deleted_at desc' if '_deleted_at' in all_columns else '')) }}{% else %}QUALIFY row_number() OVER (
     PARTITION BY event_id
     ORDER BY _ingested_at DESC{% if '_deleted_at' in all_columns %}, _deleted_at DESC{% endif %}
-) = 1
+) = 1{% endif %}
 {% endif %}

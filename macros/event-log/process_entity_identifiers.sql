@@ -84,7 +84,7 @@
                 -- Normalize identifier values based on type
                 case
                     when identifier_type = 'email' then lower(identifier_value)
-                    when identifier_type = 'phone' then regexp_replace(identifier_value, '[^0-9]', '') -- Keep only digits
+                    when identifier_type = 'phone' then {% if target.type == 'postgres' %}{{ nexus.regexp_replace_all('identifier_value', '[^0-9]', '') }}{% else %}regexp_replace(identifier_value, '[^0-9]', ''){% endif %} -- Keep only digits
                     when identifier_type = 'domain' then lower(identifier_value)
                     else identifier_value
                 end as normalized_value,
@@ -105,7 +105,7 @@
             from unioned
         )
 
-        select
+        select{% if target.type == 'postgres' and is_incremental() %} {{ nexus.distinct_on('entity_identifier_id') }}{% endif %}
             entity_identifier_id,
             event_id,
             edge_id,
@@ -125,23 +125,23 @@
         where _ingested_at > {{ nexus.nexus_incremental_watermark_literal('_ingested_at') }}
         -- Batch-level dedup: warehouse merges reject duplicate unique_key
         -- values within one batch.
-        qualify row_number() over (
+        {% if target.type == 'postgres' %}{{ nexus.first_row_order_by('entity_identifier_id', '_ingested_at desc') }}{% else %}qualify row_number() over (
             partition by entity_identifier_id
             order by _ingested_at desc
-        ) = 1
+        ) = 1{% endif %}
         {% endif %}
     {% else %}
         {# Return empty result if no relations found #}
         select 
-            cast(null as string) as entity_identifier_id,
-            cast(null as string) as event_id,
-            cast(null as string) as edge_id,
-            cast(null as string) as entity_type,
-            cast(null as string) as identifier_type,
-            cast(null as string) as identifier_value,
-            cast(null as string) as normalized_value,
-            cast(null as string) as role,
-            cast(null as string) as source,
+            cast(null as {{ nexus.string_type() }}) as entity_identifier_id,
+            cast(null as {{ nexus.string_type() }}) as event_id,
+            cast(null as {{ nexus.string_type() }}) as edge_id,
+            cast(null as {{ nexus.string_type() }}) as entity_type,
+            cast(null as {{ nexus.string_type() }}) as identifier_type,
+            cast(null as {{ nexus.string_type() }}) as identifier_value,
+            cast(null as {{ nexus.string_type() }}) as normalized_value,
+            cast(null as {{ nexus.string_type() }}) as role,
+            cast(null as {{ nexus.string_type() }}) as source,
             cast(null as timestamp) as occurred_at,
             cast(null as timestamp) as _ingested_at
         where 1=0

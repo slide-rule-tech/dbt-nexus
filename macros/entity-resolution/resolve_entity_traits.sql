@@ -46,7 +46,7 @@ latest_traits as (
         occurred_at,
         row_number() over(
             partition by entity_id, trait_name
-            order by occurred_at desc
+            order by occurred_at desc{% if target.type == 'postgres' %} nulls last, trait_value collate "C"{% endif %}
         ) as row_num
     from joined_traits
 )

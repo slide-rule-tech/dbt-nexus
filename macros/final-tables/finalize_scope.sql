@@ -49,7 +49,7 @@ select
     (revoked_at is null) as is_active,
     granted_at as _created_at,
     coalesce(revoked_at, granted_at) as _updated_at,
-    current_timestamp() as _processed_at
+    {{ nexus.now() }} as _processed_at
 from {{ source_cte }}
 
 {% endmacro %}

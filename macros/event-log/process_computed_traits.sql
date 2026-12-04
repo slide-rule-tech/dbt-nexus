@@ -36,12 +36,12 @@
         from standardized
     {% else %}
         select
-            cast(null as string) as computed_trait_id,
-            cast(null as string) as entity_id,
-            cast(null as string) as entity_type,
-            cast(null as string) as trait_name,
-            cast(null as string) as trait_value,
-            cast(null as string) as source
+            cast(null as {{ nexus.string_type() }}) as computed_trait_id,
+            cast(null as {{ nexus.string_type() }}) as entity_id,
+            cast(null as {{ nexus.string_type() }}) as entity_type,
+            cast(null as {{ nexus.string_type() }}) as trait_name,
+            cast(null as {{ nexus.string_type() }}) as trait_value,
+            cast(null as {{ nexus.string_type() }}) as source
         from (select 1)
         where 1=0
     {% endif %}

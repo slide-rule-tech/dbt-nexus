@@ -36,11 +36,11 @@ with people as (
     select
         entity_id,
         lower(email) as email_normalized,
-        coalesce(_created_at, current_timestamp()) as established_at
+        coalesce(_created_at, {{ nexus.now() }}) as established_at
     from {{ ref('nexus_entities') }}
     where entity_type = 'person'
       and email is not null
-      and trim(email) != ''
+      and {% if target.type == 'postgres' %}btrim(email, E' \t\n\r\u000B\u000C\u0085\u00A0\u2028\u2029\u3000'){% else %}trim(email){% endif %} != ''
 )
 
 select

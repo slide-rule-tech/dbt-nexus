@@ -114,7 +114,7 @@ states_with_valid_to AS (
 
 with_state_ids AS (
     SELECT
-        {{ nexus.create_nexus_id('entity_state', ['entity_id', 'valid_from']) }} as entity_state_id,
+        {% if target.type == 'postgres' %}{#- Postgres: the instant is written out in UTC before it is hashed. A bare timestamptz::text follows the SESSION's TimeZone, so the same row would get a different id from a session that is not UTC. In UTC this is exactly the text Postgres (and BigQuery) print: 'YYYY-MM-DD HH:MM:SS[.f]+00'. -#}{{ nexus.create_nexus_id('entity_state', ['entity_id', "((valid_from at time zone 'UTC')::text || '+00')"]) }}{% else %}{{ nexus.create_nexus_id('entity_state', ['entity_id', 'valid_from']) }}{% endif %} as entity_state_id,
         entity_id,
         entity_type,
         {% for dim in dimension_names %}
@@ -160,6 +160,18 @@ SELECT * FROM final
 
 {% else %}
 
+{% if target.type == 'postgres' %}
+SELECT
+    CAST(NULL AS text) as entity_state_id,
+    CAST(NULL AS text) as entity_id,
+    CAST(NULL AS text) as entity_type,
+    CAST(NULL AS timestamptz) as valid_from,
+    CAST(NULL AS timestamptz) as valid_to,
+    CAST(NULL AS BOOLEAN) as is_current,
+    CAST(NULL AS text) as previous_entity_state_id
+FROM (SELECT 1) AS _one
+WHERE 1 = 0
+{% else %}
 SELECT
     CAST(NULL AS STRING) as entity_state_id,
     CAST(NULL AS STRING) as entity_id,
@@ -170,5 +182,6 @@ SELECT
     CAST(NULL AS STRING) as previous_entity_state_id
 FROM (SELECT 1)
 WHERE 1 = 0
+{% endif %}
 
 {% endif %}

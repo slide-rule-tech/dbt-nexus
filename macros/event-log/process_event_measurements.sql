@@ -44,7 +44,7 @@
             from unioned
         )
 
-        select
+        select{% if target.type == 'postgres' and is_incremental() %} {{ nexus.distinct_on('event_measurement_id') }}{% endif %}
             event_measurement_id,
             event_id,
             measurement_name,
@@ -56,20 +56,20 @@
         from standardized
         {% if is_incremental() %}
         where _ingested_at > {{ nexus.nexus_incremental_watermark_literal('_ingested_at') }}
-        qualify row_number() over (partition by event_measurement_id order by _ingested_at desc) = 1
+        {% if target.type == 'postgres' %}{{ nexus.first_row_order_by('event_measurement_id', '_ingested_at desc') }}{% else %}qualify row_number() over (partition by event_measurement_id order by _ingested_at desc) = 1{% endif %}
         {% endif %}
     {% else %}
         {# Return empty result if no relations found #}
         {# FROM (SELECT 1) provides a row source — BigQuery requires FROM for WHERE #}
         select 
-            cast(null as string) as event_measurement_id,
-            cast(null as string) as event_id,
-            cast(null as string) as measurement_name,
+            cast(null as {{ nexus.string_type() }}) as event_measurement_id,
+            cast(null as {{ nexus.string_type() }}) as event_id,
+            cast(null as {{ nexus.string_type() }}) as measurement_name,
             cast(null as {{ dbt.type_float() }}) as value,
-            cast(null as string) as value_unit,
-            cast(null as timestamp) as occurred_at,
-            cast(null as string) as source,
-            cast(null as timestamp) as _ingested_at
+            cast(null as {{ nexus.string_type() }}) as value_unit,
+            cast(null as {{ nexus.timestamp_type() }}) as occurred_at,
+            cast(null as {{ nexus.string_type() }}) as source,
+            cast(null as {{ nexus.timestamp_type() }}) as _ingested_at
         from (select 1)
         where 1=0
     {% endif %}

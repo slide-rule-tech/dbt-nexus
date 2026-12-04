@@ -23,8 +23,14 @@ WITH events_with_entities AS (
         e.occurred_at
     FROM {{ ref('nexus_events') }} e
     INNER JOIN {{ ref('nexus_entity_participants') }} ep ON e.event_id = ep.event_id
+{% if target.type == 'postgres' %}
+    {#- Postgres: date(timestamptz) is the SESSION's calendar day; BigQuery's DATE(TIMESTAMP) is the UTC day. -#}
+    WHERE (e.occurred_at at time zone 'UTC')::date >= '{{ start_date }}'
+        AND (e.occurred_at at time zone 'UTC')::date <= '{{ end_date }}'
+{% else %}
     WHERE DATE(e.occurred_at) >= '{{ start_date }}'
         AND DATE(e.occurred_at) <= '{{ end_date }}'
+{% endif %}
         AND e._deleted_at IS NULL  -- retracted claims are not events in a state
 ),
 

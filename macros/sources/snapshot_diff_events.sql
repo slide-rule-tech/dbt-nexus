@@ -223,7 +223,7 @@ events as (
         {{ value_column }} as value,
         {{ value_unit_column }} as value_unit,
         first_observed_at as _ingested_at,
-        current_timestamp() as _processed_at
+        {{ nexus.now() }} as _processed_at
         {%- for alias in additional_columns.keys() %},
         {{ alias }}
         {%- endfor %}

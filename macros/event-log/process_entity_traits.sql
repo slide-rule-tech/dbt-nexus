@@ -58,14 +58,14 @@
     {% else %}
         {# Return empty result if no relations found #}
         select 
-            cast(null as string) as entity_trait_id,
-            cast(null as string) as event_id,
-            cast(null as string) as entity_type,
-            cast(null as string) as identifier_type,
-            cast(null as string) as identifier_value,
-            cast(null as string) as trait_name,
-            cast(null as string) as trait_value,
-            cast(null as string) as source,
+            cast(null as {{ nexus.string_type() }}) as entity_trait_id,
+            cast(null as {{ nexus.string_type() }}) as event_id,
+            cast(null as {{ nexus.string_type() }}) as entity_type,
+            cast(null as {{ nexus.string_type() }}) as identifier_type,
+            cast(null as {{ nexus.string_type() }}) as identifier_value,
+            cast(null as {{ nexus.string_type() }}) as trait_name,
+            cast(null as {{ nexus.string_type() }}) as trait_value,
+            cast(null as {{ nexus.string_type() }}) as source,
             cast(null as timestamp) as occurred_at
         where 1=0
     {% endif %}
