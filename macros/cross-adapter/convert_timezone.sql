@@ -58,6 +58,18 @@
         then re-anchor wall-clock to target_tz. -#}
     timestamp(datetime(timestamp(cast({{ column }} as datetime), '{{ source_tz }}'), '{{ target_tz }}'), '{{ target_tz }}')
   {%- endif -%}
+{%- elif target.type == 'postgres' -%}
+  {#- Postgres: same SQL-standard shape as DuckDB. `timestamp AT TIME ZONE x`
+      reads the wall clock as being in x (-> timestamptz); a second
+      `AT TIME ZONE y` renders that instant as y's wall clock (-> timestamp
+      without time zone), so no outer cast is needed. A timestamptz input is
+      first reduced to a wall clock in the SESSION time zone -- run with
+      TimeZone=UTC, as on the other adapters. -#}
+  {%- if source_tz is none -%}
+    (cast({{ column }} as timestamp) at time zone 'UTC' at time zone '{{ target_tz }}')
+  {%- else -%}
+    (cast({{ column }} as timestamp) at time zone '{{ source_tz }}' at time zone '{{ target_tz }}')
+  {%- endif -%}
 {%- else -%}
   {#- Snowflake (and other adapters): emit the original
       convert_timezone() call shape verbatim. -#}

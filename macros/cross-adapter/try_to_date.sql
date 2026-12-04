@@ -12,7 +12,12 @@
     Snowflake format → strptime translation (same rules as try_to_timestamp):
         YYYY → %Y     MM → %m     DD → %d
 
-    Both adapters return NULL on parse failure for the try_ variants.
+    Postgres has no try_ form either; the compat schema supplies
+    safe_date(text) and safe_to_date(text, fmt) (see
+    install_postgres_compat). Its to_date() reads the Snowflake format
+    tokens as written, so no translation is needed.
+
+    Every adapter returns NULL on parse failure for the try_ variants.
 #}
 {% macro try_to_date(column, snowflake_format=none) %}
 {%- if target.type == 'duckdb' -%}
@@ -34,6 +39,13 @@
     {%- set fmt = fmt | replace('MM',   '%m') -%}
     {%- set fmt = fmt | replace('DD',   '%d') -%}
     safe.parse_date('{{ fmt }}', {{ column }})
+  {%- endif -%}
+{%- elif target.type == 'postgres' -%}
+  {#- Postgres reads the Snowflake format tokens (YYYY MM DD) natively. -#}
+  {%- if snowflake_format is none -%}
+    {{ nexus.compat_fn('safe_date') }}(cast({{ column }} as text))
+  {%- else -%}
+    {{ nexus.compat_fn('safe_to_date') }}(cast({{ column }} as text), '{{ snowflake_format }}')
   {%- endif -%}
 {%- else -%}
   {%- if snowflake_format is none -%}
@@ -66,6 +78,12 @@
     {%- set fmt = fmt | replace('MM',   '%m') -%}
     {%- set fmt = fmt | replace('DD',   '%d') -%}
     parse_date('{{ fmt }}', {{ column }})
+  {%- endif -%}
+{%- elif target.type == 'postgres' -%}
+  {%- if snowflake_format is none -%}
+    cast({{ column }} as date)
+  {%- else -%}
+    to_date({{ column }}, '{{ snowflake_format }}')
   {%- endif -%}
 {%- else -%}
   {%- if snowflake_format is none -%}

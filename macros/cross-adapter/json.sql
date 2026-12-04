@@ -3,7 +3,8 @@
    Snowflake stores parsed JSON as the `VARIANT` type, navigated with
    the `:` operator (`col:a:b::TYPE`). DuckDB uses the `JSON` type with
    `json_extract*` functions and JSONPath strings (`'$.a.b'`). BigQuery
-   has `JSON` type with `JSON_VALUE`/`JSON_QUERY`.
+   has `JSON` type with `JSON_VALUE`/`JSON_QUERY`. Postgres uses `jsonb`
+   with the `#>` / `#>>` path operators.
 
    These macros wrap both layers so model SQL stays adapter-agnostic.
 #}
@@ -24,6 +25,8 @@
   {%- if try -%}try_cast({{ column }} as json){%- else -%}cast({{ column }} as json){%- endif -%}
 {%- elif target.type == 'bigquery' -%}
   {%- if try -%}safe.parse_json({{ column }}){%- else -%}parse_json({{ column }}){%- endif -%}
+{%- elif target.type == 'postgres' -%}
+  {%- if try -%}{{ nexus.compat_fn('safe_jsonb') }}(cast({{ column }} as text)){%- else -%}cast({{ column }} as jsonb){%- endif -%}
 {%- else -%}
   {{ exceptions.raise_compiler_error("nexus.parse_json() does not support target.type='" ~ target.type ~ "' yet") }}
 {%- endif -%}
@@ -52,6 +55,9 @@
                   otherwise — DuckDB's STRING cast loses quoting)
      BigQuery:  `JSON_VALUE({{ column }}, '$.a.b.c')` for scalars,
                  `JSON_QUERY` for raw sub-objects; cast to SQL type.
+     Postgres:  `cast({{ column }} as jsonb) #>> '{"a","b","c"}'` for
+                 strings, `#>` for raw sub-objects (jsonb), and a compat
+                 safe cast (NULL on failure) around `#>>` for typed access.
 #}
 {% macro json_path(column, path, type=none) %}
 {%- set tokens = nexus._nexus_split_json_path(path) -%}
@@ -109,6 +115,21 @@
   {%- else -%}
     cast(json_value({{ column }}, {{ bq_path }}) as {{ nexus._nexus_json_type_to_bq(type) }})
   {%- endif -%}
+{%- elif target.type == 'postgres' -%}
+  {#- Postgres: jsonb path operators. `#>` returns the sub-document, `#>>`
+      its text (a JSON string unquoted, JSON null -> SQL NULL). The column is
+      cast to jsonb so a `json` or text column works too (a no-op on jsonb).
+      Typed access goes through the compat safe casts: NULL, never an error,
+      when the value does not fit -- same as the try_cast on the other
+      adapters. -#}
+  {%- set pg_path = nexus._nexus_json_path_to_pg(tokens) -%}
+  {%- if type is none or type|lower == 'json' -%}
+    (cast({{ column }} as jsonb) #> {{ pg_path }})
+  {%- elif type|lower in ['string', 'varchar', 'text'] -%}
+    (cast({{ column }} as jsonb) #>> {{ pg_path }})
+  {%- else -%}
+    {{ nexus.try_cast('(cast(' ~ column ~ ' as jsonb) #>> ' ~ pg_path ~ ')', type) }}
+  {%- endif -%}
 {%- else -%}
   {{ exceptions.raise_compiler_error("nexus.json_path() does not support target.type='" ~ target.type ~ "' yet") }}
 {%- endif -%}
@@ -137,6 +158,18 @@
   {%- endfor -%}
   {%- if buf.v -%}{%- do out.append({'kind':'key','value':buf.v}) -%}{%- endif -%}
   {{- return(out) -}}
+{%- endmacro %}
+
+
+{# Internal: render path tokens as a Postgres text-array literal for the
+   `#>` / `#>>` operators: a.b[0].c -> '{"a","b","0","c"}'. Elements are
+   double-quoted so keys containing commas, braces or spaces survive. #}
+{% macro _nexus_json_path_to_pg(tokens) -%}
+  {%- set parts = [] -%}
+  {%- for tok in tokens -%}
+    {%- do parts.append('"' ~ (tok.value | replace('\\', '\\\\') | replace('"', '\\"') | replace("'", "''")) ~ '"') -%}
+  {%- endfor -%}
+  {{- return("'{" ~ parts | join(',') ~ "}'") -}}
 {%- endmacro %}
 
 

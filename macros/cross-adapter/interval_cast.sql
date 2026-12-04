@@ -20,6 +20,12 @@
   {%- if try -%}safe_cast({{ column }} as interval)
   {%- else -%}cast({{ column }} as interval)
   {%- endif -%}
+{%- elif target.type == 'postgres' -%}
+  {#- Postgres: cast(s as interval) parses HH:MM:SS (and over-24-hour
+      durations). The `try` form goes through the compat safe cast. -#}
+  {%- if try -%}{{ nexus.compat_fn('safe_interval') }}(cast({{ column }} as text))
+  {%- else -%}cast({{ column }} as interval)
+  {%- endif -%}
 {%- else -%}
   {%- if try -%}try_cast({{ column }} as interval hour(9) to second(0))
   {%- else -%}cast({{ column }} as interval hour(9) to second(0))
