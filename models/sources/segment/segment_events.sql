@@ -84,7 +84,7 @@ formatted_events as (
             when segment_event_type = 'page' then concat('viewed ', context_page_title, ' page')
         end as event_description,
         0 as significance,
-        current_timestamp() as _ingested_at,
+        {{ nexus.now() }} as _ingested_at,
 
         anonymous_id as segment_anonymous_id,
         id as segment_id,

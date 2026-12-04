@@ -28,6 +28,22 @@ WITH unioned_traits AS (
 -- Deduplicate by entity_trait_id, keeping the most recent record.
 -- Incremental mode: the QUALIFY dedups within the batch; the merge on
 -- entity_trait_id keeps last-write-wins semantics across batches.
+{% if target.type == 'postgres' %}
+SELECT DISTINCT ON (entity_trait_id)
+    entity_trait_id,
+    event_id,
+    entity_type,
+    identifier_type,
+    identifier_value,
+    trait_name,
+    trait_value,
+    source,
+    occurred_at,
+    _ingested_at
+FROM unioned_traits
+{{ nexus.nexus_incremental_source_filter() }}
+ORDER BY entity_trait_id, occurred_at DESC NULLS LAST, _ingested_at DESC NULLS LAST
+{% else %}
 SELECT DISTINCT
     entity_trait_id,
     event_id,
@@ -45,4 +61,4 @@ QUALIFY ROW_NUMBER() OVER (
     PARTITION BY entity_trait_id
     ORDER BY occurred_at DESC, _ingested_at DESC
 ) = 1
-
+{% endif %}

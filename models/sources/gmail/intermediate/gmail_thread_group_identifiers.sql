@@ -42,8 +42,15 @@ domains_with_roles AS (
         _ingested_at,
         domain,
         role
+    {% if target.type == 'postgres' -%}
+    FROM domains_filtered
+    cross join lateral jsonb_array_elements_text(
+        case when jsonb_typeof(roles) = 'array' then roles else '[]'::jsonb end
+    ) as r(role)
+    {%- else -%}
     FROM domains_filtered,
     UNNEST(roles) as {% if target.type == 'duckdb' %}t(role){% else %}role{% endif %}
+    {%- endif %}
 ),
 
 -- Create domain identifiers

@@ -10,6 +10,105 @@
 
 {{ nexus.nexus_incremental_upgrade_guard(['_ingested_at', 'gmail_message_id']) }}
 
+{% if target.type == 'postgres' %}
+-- Postgres arm. Same steps as the other adapters' arm below: read the five
+-- address headers of each message, split the lists, parse and normalize
+-- every address, keep one row per (message, account, email, role). The
+-- pg_gmail_* helpers (macros/cross-adapter/pg_gmail_normalized.sql) keep
+-- BigQuery's meaning where Postgres differs silently -- above all TRIM,
+-- which must strip the "\r\n " of a folded header or the address after it
+-- fails validation and the participant is lost.
+WITH source_data AS (
+    SELECT
+        {{ nexus.pg_gmail_json_scalar('_raw_record', 'id') }} as gmail_message_id,
+        {{ nexus.pg_gmail_timestamp_millis(nexus.pg_gmail_json_scalar('_raw_record', 'internalDate')) }} as sent_at,
+        _ingested_at,
+        _account,
+        _raw_record
+    FROM {{ ref('gmail_messages_base_dedupped') }}
+    WHERE {{ nexus.pg_gmail_json_scalar('_raw_record', 'id') }} IS NOT NULL
+    {% if is_incremental() %}
+    AND _ingested_at > {{ nexus.nexus_incremental_watermark_literal('_ingested_at') }}
+    {% endif %}
+),
+
+-- Extract headers (from, to, cc, bcc, x-failed-recipients)
+headers_extracted AS (
+    SELECT
+        gmail_message_id,
+        sent_at,
+        _ingested_at,
+        _account,
+        {{ nexus.pg_gmail_header('_raw_record', 'from') }} as from_header,
+        {{ nexus.pg_gmail_header('_raw_record', 'to') }} as to_header,
+        {{ nexus.pg_gmail_header('_raw_record', 'cc') }} as cc_header,
+        {{ nexus.pg_gmail_header('_raw_record', 'bcc') }} as bcc_header,
+        {{ nexus.pg_gmail_header('_raw_record', 'x-failed-recipients') }} as x_failed_recipients_header
+    FROM source_data
+),
+
+-- One row per address as written: the sender whole, each list header split
+-- on commas. `position` keeps the order the header was written in.
+participants_raw AS (
+    SELECT
+        gmail_message_id, sent_at, _ingested_at, _account,
+        from_header as participant_raw,
+        'sender' as role,
+        1 as role_rank,
+        1::bigint as position
+    FROM headers_extracted
+    WHERE from_header IS NOT NULL
+
+    {% for header, role in [('to_header', 'recipient'), ('cc_header', 'cced'), ('bcc_header', 'bcced'), ('x_failed_recipients_header', 'failed_recipient')] %}
+    UNION ALL
+
+    SELECT
+        h.gmail_message_id, h.sent_at, h._ingested_at, h._account,
+        {{ nexus.pg_gmail_trim('r.recipient') }} as participant_raw,
+        '{{ role }}' as role,
+        {{ loop.index + 1 }} as role_rank,
+        r.position
+    FROM headers_extracted h
+    CROSS JOIN LATERAL unnest(string_to_array(h.{{ header }}, ',')) WITH ORDINALITY AS r(recipient, position)
+    WHERE h.{{ header }} IS NOT NULL
+      AND {{ nexus.pg_gmail_trim('r.recipient') }} != ''
+    {% endfor %}
+),
+
+participants_parsed AS (
+    SELECT
+        *,
+        {{ nexus.pg_gmail_parse_email('participant_raw') }} as parsed_email,
+        {{ nexus.pg_gmail_extract_name('participant_raw') }} as participant_name
+    FROM participants_raw
+),
+
+participants_combined AS (
+    SELECT
+        *,
+        {{ nexus.pg_gmail_normalize_email('parsed_email') }} as normalized_email
+    FROM participants_parsed
+)
+
+-- Per-account deduplication: the same gmail_message_id, email and role can
+-- appear more than once (several ingestions; an address written twice in one
+-- header). Keep the most recent ingestion; among equals, the first written.
+SELECT DISTINCT ON (gmail_message_id, _account, normalized_email, role)
+    gmail_message_id,
+    participant_raw,
+    {{ nexus.pg_gmail_trim("regexp_replace(regexp_replace(participant_name, '^[''\"]+', ''), '[''\"]+$', '')") }} as name,
+    normalized_email as email,
+    (string_to_array(normalized_email, '@'))[2] as domain,
+    role,
+    sent_at,
+    _ingested_at,
+    _account
+FROM participants_combined
+WHERE normalized_email IS NOT NULL
+ORDER BY
+    gmail_message_id, _account, normalized_email, role,
+    _ingested_at DESC NULLS LAST, sent_at DESC NULLS LAST, position
+{% else %}
 -- Per-account normalized participants: Extract, parse, and normalize all participants (senders and recipients) from Gmail messages
 -- Creates one row per participant per message, with role indicating "sender", "recipient", "cced", "bcced",
 -- or "failed_recipient" (the address a delivery status notification says could not be reached)
@@ -322,3 +421,4 @@ ORDER BY gmail_message_id,
 )
 
 select * from final
+{% endif %}

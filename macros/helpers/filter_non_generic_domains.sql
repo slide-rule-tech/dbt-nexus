@@ -2,18 +2,28 @@
    plain `IN (...)` form. Render the in-list as a quoted SQL tuple
    when not on BQ. #}
 {% macro _domain_in_list(domain_column, values) %}
+{%- if target.type == 'postgres' -%}
+{#- An empty list is `IN UNNEST([])` on BigQuery: never true. `IN ()` is a syntax error on Postgres. -#}
+{%- if values | length == 0 -%}false{%- else -%}{{ domain_column }} IN ({%- for v in values -%}'{{ v | replace("'", "''") }}'{%- if not loop.last -%},{%- endif -%}{%- endfor -%}){%- endif -%}
+{%- else -%}
 {%- if target.type == 'bigquery' -%}
 {{ domain_column }} IN UNNEST({{ values }})
 {%- else -%}
 {{ domain_column }} IN ({%- for v in values -%}'{{ v }}'{%- if not loop.last -%},{%- endif -%}{%- endfor -%})
 {%- endif -%}
+{%- endif -%}
 {% endmacro %}
 
 {% macro _domain_not_in_list(domain_column, values) %}
+{%- if target.type == 'postgres' -%}
+{#- An empty list is `NOT IN UNNEST([])` on BigQuery: always true. -#}
+{%- if values | length == 0 -%}true{%- else -%}{{ domain_column }} NOT IN ({%- for v in values -%}'{{ v | replace("'", "''") }}'{%- if not loop.last -%},{%- endif -%}{%- endfor -%}){%- endif -%}
+{%- else -%}
 {%- if target.type == 'bigquery' -%}
 {{ domain_column }} NOT IN UNNEST({{ values }})
 {%- else -%}
 {{ domain_column }} NOT IN ({%- for v in values -%}'{{ v }}'{%- if not loop.last -%},{%- endif -%}{%- endfor -%})
+{%- endif -%}
 {%- endif -%}
 {% endmacro %}
 

@@ -15,7 +15,7 @@
 -- Incremental mode (nexus.incremental.enabled): append rows past this
 -- model's own ingestion high-water mark, merging on entity_identifier_id so
 -- re-ingested messages don't duplicate identifier occurrences.
-select * from (
+select {% if target.type == 'postgres' %}{% if is_incremental() %}distinct on (entity_identifier_id) {% endif %}{% endif %}* from (
     {{ dbt_utils.union_relations(
         relations=[
             ref('gmail_message_person_identifiers'),
@@ -26,9 +26,15 @@ select * from (
     ) }}
 ) unioned
 {{ nexus.nexus_incremental_source_filter() }}
+{% if target.type == 'postgres' %}
+{% if is_incremental() %}
+order by entity_identifier_id, _ingested_at desc nulls last
+{% endif %}
+{% else %}
 {% if is_incremental() %}
 qualify row_number() over (
     partition by entity_identifier_id
     order by _ingested_at desc
 ) = 1
+{% endif %}
 {% endif %}

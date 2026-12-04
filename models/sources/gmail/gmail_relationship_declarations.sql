@@ -16,7 +16,7 @@
 -- Incremental mode (nexus.incremental.enabled): append rows past this
 -- model's own ingestion high-water mark, merging on
 -- relationship_declaration_id.
-select * from (
+select {% if target.type == 'postgres' %}{% if is_incremental() %}distinct on (relationship_declaration_id) {% endif %}{% endif %}* from (
     {{ dbt_utils.union_relations(
         relations=[
             ref('gmail_message_relationship_declarations')
@@ -24,9 +24,15 @@ select * from (
     ) }}
 ) unioned
 {{ nexus.nexus_incremental_source_filter() }}
+{% if target.type == 'postgres' %}
+{% if is_incremental() %}
+order by relationship_declaration_id, _ingested_at desc nulls last
+{% endif %}
+{% else %}
 {% if is_incremental() %}
 qualify row_number() over (
     partition by relationship_declaration_id
     order by _ingested_at desc
 ) = 1
+{% endif %}
 {% endif %}
