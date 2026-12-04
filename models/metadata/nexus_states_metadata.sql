@@ -24,7 +24,7 @@ state_summary AS (
         COUNT(DISTINCT state_value) as distinct_value_count,
         MIN(first_seen_at) as first_seen_at,
         MAX(last_seen_at) as last_seen_at,
-        SUM(occurrence_count) as total_occurrences
+        {% if target.type == 'postgres' %}CAST(SUM(occurrence_count) AS bigint){% else %}SUM(occurrence_count){% endif %} as total_occurrences
     FROM distinct_states
     GROUP BY entity_type, state_name, state_category
 ),

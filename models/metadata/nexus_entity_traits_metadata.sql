@@ -71,9 +71,9 @@ non_er_traits AS (
     {% endfor %}
     {% else %}
     SELECT
-        cast(null as string) as entity_type,
-        cast(null as string) as trait_name,
-        cast(null as string) as trait_column_name
+        cast(null as {{ nexus.string_type() }}) as entity_type,
+        cast(null as {{ nexus.string_type() }}) as trait_name,
+        cast(null as {{ nexus.string_type() }}) as trait_column_name
     LIMIT 0
     {% endif %}
 ),

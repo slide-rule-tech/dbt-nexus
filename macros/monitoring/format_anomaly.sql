@@ -20,7 +20,7 @@
     ]) }} as detection_id,
 
     '{{ monitor_name }}' as monitor_name,
-    current_timestamp() as detected_at,
+    {{ nexus.now() }} as detected_at,
     dimension_key,
 
     {% if date_column %}

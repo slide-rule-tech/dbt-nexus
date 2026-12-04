@@ -114,6 +114,15 @@ WITH yaml_dimensions AS (
         CAST(NULL AS STRING) AS tags,
         CAST(NULL AS STRING) AS example_questions
     LIMIT 0
+    {% elif target.type == 'postgres' %}
+    SELECT
+        CAST(NULL AS text) AS dimension_name,
+        CAST(NULL AS text) AS label,
+        CAST(NULL AS text) AS description,
+        CAST(NULL AS text) AS aliases,
+        CAST(NULL AS text) AS tags,
+        CAST(NULL AS text) AS example_questions
+    WHERE 1 = 0
     {% else %}
     SELECT
         CAST(NULL AS VARCHAR) AS dimension_name,

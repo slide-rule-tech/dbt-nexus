@@ -157,6 +157,24 @@ from latest,
         CAST(NULL AS STRING) AS description,
         CAST(NULL AS STRING) AS example_questions
     LIMIT 0
+    {% elif target.type == 'postgres' %}
+    SELECT
+        CAST(NULL AS text) AS model,
+        CAST(NULL AS text) AS metric_name,
+        CAST(NULL AS text) AS label,
+        CAST(NULL AS text) AS aliases,
+        CAST(NULL AS text) AS metric_type,
+        CAST(NULL AS text) AS tables,
+        CAST(NULL AS text) AS metric_sql,
+        CAST(NULL AS text) AS filter,
+        CAST(NULL AS text) AS format,
+        CAST(NULL AS text) AS unit,
+        CAST(NULL AS text) AS polarity,
+        CAST(NULL AS bigint) AS precision,
+        CAST(NULL AS text) AS tags,
+        CAST(NULL AS text) AS description,
+        CAST(NULL AS text) AS example_questions
+    WHERE 1 = 0
     {% else %}
     SELECT
         CAST(NULL AS VARCHAR) AS model,

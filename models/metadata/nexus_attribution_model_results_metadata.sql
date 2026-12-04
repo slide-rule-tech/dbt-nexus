@@ -46,9 +46,16 @@
     ORDER BY attribution_model_name, attribution_field
 {% else %}
     -- No attribution fields found
+{% if target.type == 'postgres' %}
+    SELECT 
+        CAST(NULL AS text) AS attribution_model_name,
+        CAST(NULL AS text) AS attribution_field
+    WHERE 1 = 0
+{% else %}
     SELECT 
         CAST(NULL AS STRING) AS attribution_model_name,
         CAST(NULL AS STRING) AS attribution_field
     WHERE 1 = 0
+{% endif %}
 {% endif %}
 
