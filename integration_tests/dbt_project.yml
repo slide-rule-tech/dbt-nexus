@@ -19,9 +19,11 @@ clean-targets:
   - "target"
   - "dbt_packages"
 
-# Same shims a real consumer runs (SRT does); no-op off duckdb.
+# Same shims a real consumer runs (SRT does); each is a no-op off its own
+# adapter.
 on-run-start:
   - "{{ nexus.install_duckdb_compat() }}"
+  - "{{ nexus.install_postgres_compat() }}"
 
 # The package's adapter-dispatched macros (resolve_identifiers etc.) use the
 # namespace 'dbt_nexus' while the package installs as 'nexus'. Models INSIDE
@@ -65,6 +67,10 @@ vars:
     incremental:
       enabled: true
     max_recursion: 5
+    # Postgres only: keep the harness's compat functions out of the default
+    # `nexus_compat` schema.
+    postgres:
+      compat_schema: nexus_it_compat
     sources:
       it:
         enabled: true

@@ -12,6 +12,68 @@
 
 {% set group_keys = ['gmail_thread_id', '_account', '_stream_id'] %}
 
+{% if target.type == 'postgres' %}
+-- Postgres arm. Per-account threads: the same touched-group rollup as the
+-- other adapters' arm below. "First by sent_at" is array_agg(...)[1] with
+-- BigQuery's NULL placement, plus gmail_message_id as a tie-break (messages
+-- of one thread can share a sent_at; the other arm picks one arbitrarily,
+-- and separately per column). label_ids is a jsonb array.
+WITH
+{% if is_incremental() %}
+touched_groups AS (
+    {{ nexus.nexus_incremental_touched_groups(ref('gmail_messages_by_account'), group_keys) }}
+),
+{% endif %}
+messages AS (
+    SELECT m.* FROM {{ ref('gmail_messages_by_account') }} m
+    {% if is_incremental() %}
+    INNER JOIN touched_groups tg
+    {{ nexus.nexus_incremental_touched_join('m', 'tg', group_keys) }}
+    {% endif %}
+),
+
+thread_summary AS (
+    SELECT
+        gmail_thread_id,
+        _account,
+        _stream_id,
+        COUNT(*) as message_count,
+        COUNT(DISTINCT gmail_message_id) as gmail_message_count,
+        {{ nexus.pg_gmail_first('subject', 'sent_at ASC NULLS FIRST, gmail_message_id COLLATE "C"') }} as subject,
+        {{ nexus.pg_gmail_first('raw_subject', 'sent_at ASC NULLS FIRST, gmail_message_id COLLATE "C"') }} as raw_subject,
+        MIN(sent_at) as first_message_sent_at,
+        MAX(sent_at) as last_message_sent_at,
+        MIN(_ingested_at) as first_ingested_at,
+        MAX(_ingested_at) as last_ingested_at,
+        {{ nexus.pg_gmail_first('gmail_message_id', 'sent_at ASC NULLS FIRST, gmail_message_id COLLATE "C"') }} as root_gmail_message_id,
+        {{ nexus.pg_gmail_first('message_id_header', 'sent_at ASC NULLS FIRST, gmail_message_id COLLATE "C"') }} as first_message_id_header,
+        jsonb_agg(label_ids) as label_id_arrays
+    FROM messages
+    WHERE gmail_thread_id IS NOT NULL
+      AND _account IS NOT NULL
+    GROUP BY gmail_thread_id, _account, _stream_id
+)
+
+SELECT
+    ts.gmail_thread_id,
+    ts.message_count,
+    ts.gmail_message_count,
+    ts.subject,
+    ts.raw_subject,
+    ts.first_message_sent_at,
+    ts.last_message_sent_at,
+    ts.root_gmail_message_id,
+    ts.first_message_id_header,
+    ts.first_ingested_at as _ingested_at,
+    ts.last_ingested_at as _watermark_ingested_at,
+    ts._account,
+    ts._stream_id,
+    -- NULL for a NULL _stream_id, as the other arm's `=` join leaves it.
+    CASE WHEN ts._stream_id IS NOT NULL
+        THEN {{ nexus.pg_gmail_distinct_strings('ts.label_id_arrays') }}
+    END as label_ids
+FROM thread_summary ts
+{% else %}
 -- Per-account normalized threads: Aggregate messages by gmail_thread_id (per account)
 -- Uses Gmail's native thread_id for per-account threading
 --
@@ -113,4 +175,4 @@ LEFT JOIN thread_labels tl
     ON ts.gmail_thread_id = tl.gmail_thread_id
     AND ts._account = tl._account
     AND ts._stream_id = tl._stream_id
-
+{% endif %}

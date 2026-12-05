@@ -1,13 +1,33 @@
-# Scratch DuckDB target for the integration harness. The runner points
-# IT_DB_PATH at a per-scenario file under target/scenarios/ so scenarios are
-# fully isolated and the databases stay around for inspection afterwards.
+# Scratch targets for the integration harness.
+#
+# duck (default): the runner points IT_DB_PATH at a per-scenario file under
+# target/scenarios/ so scenarios are fully isolated and the databases stay
+# around for inspection afterwards.
+#
+# postgres (`run.py --target postgres`): the runner points IT_PG_SCHEMA at a
+# per-scenario schema (`nexus_it_<scenario>`), dropped and recreated at the
+# start of each scenario. Connection comes from IT_PG_HOST / IT_PG_PORT /
+# IT_PG_USER / IT_PG_PASSWORD / IT_PG_DBNAME. Needs Postgres 16+.
 nexus_integration_tests:
-  target: duck
+  target: "{{ env_var('IT_TARGET', 'duck') }}"
   outputs:
     duck:
       type: duckdb
       path: "{{ env_var('IT_DB_PATH', 'target/it.duckdb') }}"
       schema: main
       threads: 4
+      # CREATE TYPE variant AS JSON (install_duckdb_compat) needs the json
+      # extension loaded explicitly on current DuckDB releases.
+      extensions:
+        - json
       settings:
         TimeZone: "UTC"
+    postgres:
+      type: postgres
+      host: "{{ env_var('IT_PG_HOST', 'localhost') }}"
+      port: "{{ env_var('IT_PG_PORT', '5432') | int }}"
+      user: "{{ env_var('IT_PG_USER', 'postgres') }}"
+      password: "{{ env_var('IT_PG_PASSWORD', 'postgres') }}"
+      dbname: "{{ env_var('IT_PG_DBNAME', 'postgres') }}"
+      schema: "{{ env_var('IT_PG_SCHEMA', 'nexus_it') }}"
+      threads: 4

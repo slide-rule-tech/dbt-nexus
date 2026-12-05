@@ -351,7 +351,7 @@ SELECT
     -- (created retroactively, or first synced after the fact) has no replay
     -- row; fall back to its current status.
     CASE
-        WHEN start_time > current_timestamp()
+        WHEN start_time > {{ nexus.now() }}
             THEN CASE WHEN status = 'confirmed' THEN 'scheduled' ELSE 'cancelled' END
         -- Cancelled everywhere before the slot arrived: it did not happen,
         -- however confident the dated replay is -- tombstone deletions are

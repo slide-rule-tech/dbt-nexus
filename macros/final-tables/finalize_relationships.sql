@@ -20,7 +20,7 @@ latest_relationships as (
         occurred_at,
         row_number() over(
             partition by entity_a_id, entity_b_id, relationship_type
-            order by occurred_at desc
+            order by occurred_at desc{% if target.type == 'postgres' %} nulls last{% endif %}
         ) as row_num
     from resolved_declarations
 ),
@@ -51,7 +51,7 @@ final_relationships as (
         occurred_at as established_at,
         occurred_at as last_updated_at,
         source as primary_source,
-        current_timestamp() as _processed_at,
+        {{ nexus.now() }} as _processed_at,
         rt._updated_at,
         rt._created_at
     from latest_relationships lr

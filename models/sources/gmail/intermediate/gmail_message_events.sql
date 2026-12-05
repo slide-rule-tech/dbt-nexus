@@ -26,10 +26,17 @@ SELECT
     'message sent' as event_name,
     'email' as event_type,
     m.subject as event_description,
+    {% if target.type == 'postgres' -%}
+    cast(CASE
+        WHEN COALESCE(m.is_automated_or_bulk_message, FALSE) THEN -10
+        ELSE 10
+    END as bigint) as significance,
+    {%- else -%}
     CASE
         WHEN COALESCE(m.is_automated_or_bulk_message, FALSE) THEN -10
         ELSE 10
     END as significance,
+    {%- endif %}
     'gmail' as source,
     'gmail_message_events' as source_table,
     m._ingested_at,

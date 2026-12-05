@@ -1,5 +1,17 @@
 {% macro common_attribution_model_result_fields(return_empty=false) %}
     {% if return_empty %}
+{% if target.type == 'postgres' %}
+        CAST(NULL AS text) AS attribution_model_result_id,
+        CAST(NULL AS timestamptz) AS touchpoint_occurred_at,
+        CAST(NULL AS text) AS attribution_model_name,
+        CAST(NULL AS text) AS touchpoint_batch_id,
+        CAST(NULL AS text) AS touchpoint_event_id,
+        CAST(NULL AS text) AS attributed_event_id,
+        CAST(NULL AS text) AS entity_id,
+        CAST(NULL AS text) AS entity_participant_id,
+        CAST(NULL AS timestamptz) AS attributed_event_occurred_at,
+        CAST(NULL AS text) AS source
+{% else %}
         CAST(NULL AS STRING) AS attribution_model_result_id,
         CAST(NULL AS TIMESTAMP) AS touchpoint_occurred_at,
         CAST(NULL AS STRING) AS attribution_model_name,
@@ -10,6 +22,7 @@
         CAST(NULL AS STRING) AS entity_participant_id,
         CAST(NULL AS TIMESTAMP) AS attributed_event_occurred_at,
         CAST(NULL AS STRING) AS source
+{% endif %}
     {% else %}
         -- Attribution result identification
         attribution_model_result_id,

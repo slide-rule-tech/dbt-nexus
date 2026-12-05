@@ -18,6 +18,9 @@
         HH24 → %H     HH12 → %I   MI → %M     SS → %S
         AM   → %p
 
+    Postgres has neither; the compat schema supplies safe_timestamp(text)
+    and safe_to_timestamp(text, fmt) (see install_postgres_compat).
+
     Snowflake's behavior on parse failure: returns NULL.
     DuckDB's try_strptime / try_cast: same.
     BigQuery's SAFE.PARSE_TIMESTAMP / SAFE_CAST: same.
@@ -53,6 +56,15 @@
     {%- set fmt = fmt | replace('AM',   '%p') -%}
     safe.parse_timestamp('{{ fmt }}', {{ column }})
   {%- endif -%}
+{%- elif target.type == 'postgres' -%}
+  {#- Postgres reads the Snowflake format tokens (YYYY MM DD HH24 HH12 MI SS
+      AM) natively. Result is `timestamp` (without time zone), the type
+      dbt.type_timestamp() names on Postgres. -#}
+  {%- if snowflake_format is none -%}
+    {{ nexus.compat_fn('safe_timestamp') }}(cast({{ column }} as text))
+  {%- else -%}
+    {{ nexus.compat_fn('safe_to_timestamp') }}(cast({{ column }} as text), '{{ snowflake_format }}')
+  {%- endif -%}
 {%- else -%}
   {%- if snowflake_format is none -%}
     try_to_timestamp({{ column }})
@@ -73,6 +85,8 @@
 {%- if target.type == 'duckdb' -%}
   {{ nexus.try_to_timestamp(column, snowflake_format) }}
 {%- elif target.type == 'bigquery' -%}
+  {{ nexus.try_to_timestamp(column, snowflake_format) }}
+{%- elif target.type == 'postgres' -%}
   {{ nexus.try_to_timestamp(column, snowflake_format) }}
 {%- else -%}
   {%- if snowflake_format is none -%}
@@ -118,6 +132,12 @@
     {%- set fmt = fmt | replace('AM',   '%p') -%}
     parse_timestamp('{{ fmt }}', {{ column }})
   {%- endif -%}
+{%- elif target.type == 'postgres' -%}
+  {%- if snowflake_format is none -%}
+    cast({{ column }} as timestamp)
+  {%- else -%}
+    cast(to_timestamp({{ column }}, '{{ snowflake_format }}') as timestamp)
+  {%- endif -%}
 {%- else -%}
   {%- if snowflake_format is none -%}
     to_timestamp({{ column }})
@@ -145,6 +165,8 @@
   cast({{ column }} as timestamp)
 {%- elif target.type == 'bigquery' -%}
   cast({{ column }} as timestamp)
+{%- elif target.type == 'postgres' -%}
+  cast({{ column }} as timestamp)
 {%- else -%}
   to_timestamp_ntz({{ column }})
 {%- endif -%}
@@ -155,6 +177,8 @@
   make_timestamp({{ column }})
 {%- elif target.type == 'bigquery' -%}
   timestamp_micros({{ column }})
+{%- elif target.type == 'postgres' -%}
+  (timestamp 'epoch' + ({{ column }}) * interval '1 microsecond')
 {%- else -%}
   to_timestamp_ntz({{ column }})
 {%- endif -%}
@@ -165,6 +189,8 @@
   cast(to_timestamp({{ column }}) as timestamp)
 {%- elif target.type == 'bigquery' -%}
   timestamp_seconds({{ column }})
+{%- elif target.type == 'postgres' -%}
+  (timestamp 'epoch' + ({{ column }}) * interval '1 second')
 {%- else -%}
   to_timestamp_ntz({{ column }})
 {%- endif -%}

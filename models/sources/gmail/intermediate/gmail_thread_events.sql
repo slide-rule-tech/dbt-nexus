@@ -22,7 +22,7 @@ SELECT
     'thread started' as event_name,
     'email' as event_type,
     subject as event_description,
-    0 as significance,
+    {% if target.type == 'postgres' %}cast(0 as bigint){% else %}0{% endif %} as significance,
     'gmail' as source,
     'gmail_thread_events' as source_table,
     _watermark_ingested_at as _ingested_at,
@@ -33,6 +33,17 @@ SELECT
     first_message_sent_at,
     last_message_sent_at,
     subject,
+    {% if target.type == 'postgres' -%}
+    CAST(NULL AS text) as in_reply_to,
+    CAST(NULL AS text) as auto_submitted_header,
+    CAST(NULL AS text) as precedence_header,
+    CAST(NULL AS text) as list_id_header,
+    CAST(NULL AS text) as list_unsubscribe_header,
+    CAST(NULL AS text) as x_auto_response_suppress_header,
+    CAST(NULL AS text) as x_autoreply_header,
+    CAST(NULL AS text) as x_autorespond_header,
+    CAST(NULL AS boolean) as is_automated_or_bulk_message,
+    {%- else -%}
     CAST(NULL AS STRING) as in_reply_to,
     CAST(NULL AS STRING) as auto_submitted_header,
     CAST(NULL AS STRING) as precedence_header,
@@ -42,6 +53,7 @@ SELECT
     CAST(NULL AS STRING) as x_autoreply_header,
     CAST(NULL AS STRING) as x_autorespond_header,
     CAST(NULL AS BOOL) as is_automated_or_bulk_message,
+    {%- endif %}
     raw_subject,
     label_ids,
     all_label_ids

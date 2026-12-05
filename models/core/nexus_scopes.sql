@@ -33,12 +33,12 @@ select
     cast(null as {{ dbt.type_string() }}) as relationship,
     cast(null as {{ dbt.type_string() }}) as role,
     cast(null as {{ dbt.type_string() }}) as source_record_ids,
-    cast(null as timestamp) as granted_at,
-    cast(null as timestamp) as revoked_at,
+    cast(null as {% if target.type == 'postgres' %}timestamptz{% else %}timestamp{% endif %}) as granted_at,
+    cast(null as {% if target.type == 'postgres' %}timestamptz{% else %}timestamp{% endif %}) as revoked_at,
     cast(false as boolean) as is_active,
-    cast(null as timestamp) as _created_at,
-    cast(null as timestamp) as _updated_at,
-    cast(null as timestamp) as _processed_at
+    cast(null as {% if target.type == 'postgres' %}timestamptz{% else %}timestamp{% endif %}) as _created_at,
+    cast(null as {% if target.type == 'postgres' %}timestamptz{% else %}timestamp{% endif %}) as _updated_at,
+    cast(null as {% if target.type == 'postgres' %}timestamptz{% else %}timestamp{% endif %}) as _processed_at
 from (select 1) _empty_scopes_stub
 where 1 = 0
 

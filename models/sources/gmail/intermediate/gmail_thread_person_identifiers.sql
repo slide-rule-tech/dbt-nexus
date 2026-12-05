@@ -40,8 +40,15 @@ participants_with_roles AS (
         first_participated_at,
         _ingested_at,
         role
+    {% if target.type == 'postgres' -%}
+    FROM participants_with_event_id
+    cross join lateral jsonb_array_elements_text(
+        case when jsonb_typeof(roles) = 'array' then roles else '[]'::jsonb end
+    ) as r(role)
+    {%- else -%}
     FROM participants_with_event_id,
     UNNEST(roles) as {% if target.type == 'duckdb' %}t(role){% else %}role{% endif %}
+    {%- endif %}
 ),
 
 identifiers AS (

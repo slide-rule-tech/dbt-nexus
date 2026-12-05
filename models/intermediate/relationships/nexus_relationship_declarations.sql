@@ -13,6 +13,26 @@
 {% if relations_to_union %}
     {{ nexus.process_relationship_declarations() }}
 {% else %}
+{% if target.type == 'postgres' %}
+WITH empty_result AS (
+    SELECT 
+        CAST(NULL AS TEXT) as relationship_declaration_id,
+        CAST(NULL AS TEXT) as event_id,
+        CAST(NULL AS TIMESTAMPTZ) as occurred_at,
+        CAST(NULL AS TEXT) as entity_a_identifier,
+        CAST(NULL AS TEXT) as entity_a_identifier_type,
+        CAST(NULL AS TEXT) as entity_a_type,
+        CAST(NULL AS TEXT) as entity_a_role,
+        CAST(NULL AS TEXT) as entity_b_identifier,
+        CAST(NULL AS TEXT) as entity_b_identifier_type,
+        CAST(NULL AS TEXT) as entity_b_type,
+        CAST(NULL AS TEXT) as entity_b_role,
+        CAST(NULL AS TEXT) as relationship_type,
+        CAST(NULL AS TEXT) as relationship_direction,
+        CAST(NULL AS BOOLEAN) as is_active,
+        CAST(NULL AS TEXT) as source
+)
+{% else %}
 WITH empty_result AS (
     SELECT 
         CAST(NULL AS STRING) as relationship_declaration_id,
@@ -35,6 +55,7 @@ WITH empty_result AS (
         {% endif %}
         CAST(NULL AS STRING) as source
 )
+{% endif %}
 SELECT 
     relationship_declaration_id,
     event_id,

@@ -49,21 +49,21 @@
     {% else %}
         {# Return empty result if no relations found #}
         select 
-            cast(null as string) as relationship_declaration_id,
-            cast(null as string) as event_id,
+            cast(null as {{ nexus.string_type() }}) as relationship_declaration_id,
+            cast(null as {{ nexus.string_type() }}) as event_id,
             cast(null as timestamp) as occurred_at,
-            cast(null as string) as entity_a_identifier,
-            cast(null as string) as entity_a_identifier_type,
-            cast(null as string) as entity_a_type,
-            cast(null as string) as entity_a_role,
-            cast(null as string) as entity_b_identifier,
-            cast(null as string) as entity_b_identifier_type,
-            cast(null as string) as entity_b_type,
-            cast(null as string) as entity_b_role,
-            cast(null as string) as relationship_type,
-            cast(null as string) as relationship_direction,
+            cast(null as {{ nexus.string_type() }}) as entity_a_identifier,
+            cast(null as {{ nexus.string_type() }}) as entity_a_identifier_type,
+            cast(null as {{ nexus.string_type() }}) as entity_a_type,
+            cast(null as {{ nexus.string_type() }}) as entity_a_role,
+            cast(null as {{ nexus.string_type() }}) as entity_b_identifier,
+            cast(null as {{ nexus.string_type() }}) as entity_b_identifier_type,
+            cast(null as {{ nexus.string_type() }}) as entity_b_type,
+            cast(null as {{ nexus.string_type() }}) as entity_b_role,
+            cast(null as {{ nexus.string_type() }}) as relationship_type,
+            cast(null as {{ nexus.string_type() }}) as relationship_direction,
             cast(null as boolean) as is_active,
-            cast(null as string) as source
+            cast(null as {{ nexus.string_type() }}) as source
         where 1=0
     {% endif %}
 {% endmacro %}

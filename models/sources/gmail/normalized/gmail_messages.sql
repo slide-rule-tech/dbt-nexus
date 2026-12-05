@@ -14,6 +14,113 @@
 {% set wm = nexus.nexus_incremental_watermark_literal('_watermark_ingested_at') %}
 {% endif %}
 
+{% if target.type == 'postgres' %}
+-- Postgres arm. Cross-account messages: the same touched-group rollup as the
+-- other adapters' arm below. "Latest by sent_at" is array_agg(...)[1] with
+-- BigQuery's NULL placement and (_stream_id, gmail_message_id) as a
+-- tie-break, so every column comes from the same copy of the message (the
+-- other arm picks arbitrarily among equal sent_at, per column). The three
+-- id / label maps stay TEXT in BigQuery's exact spelling; all_label_ids is a
+-- jsonb array.
+{%- set latest = 'sent_at DESC NULLS LAST, _stream_id COLLATE "C", gmail_message_id COLLATE "C"' %}
+WITH per_account_messages_all AS (
+    SELECT * FROM {{ ref('gmail_messages_by_account') }}
+),
+
+per_account_threads AS (
+    SELECT * FROM {{ ref('gmail_threads_by_account') }}
+),
+
+{% if is_incremental() %}
+touched_headers AS (
+    SELECT DISTINCT message_id_header
+    FROM per_account_messages_all
+    WHERE _ingested_at > {{ wm }}
+      AND message_id_header IS NOT NULL
+    UNION
+    SELECT DISTINCT m.message_id_header
+    FROM per_account_messages_all m
+    INNER JOIN per_account_threads t
+    {{ nexus.nexus_incremental_touched_join('m', 't', ['gmail_thread_id', '_account', '_stream_id']) }}
+    WHERE t._watermark_ingested_at > {{ wm }}
+      AND m.message_id_header IS NOT NULL
+),
+{% endif %}
+
+per_account_messages AS (
+    SELECT m.* FROM per_account_messages_all m
+    {% if is_incremental() %}
+    INNER JOIN touched_headers th ON m.message_id_header = th.message_id_header
+    {% endif %}
+),
+
+-- Cross-account deduplication: group by message_id_header, keep latest
+grouped_messages AS (
+    SELECT
+        message_id_header as message_id,
+        message_id_header,
+        {% for c in ['in_reply_to', 'auto_submitted_header', 'precedence_header', 'list_id_header',
+                     'list_unsubscribe_header', 'x_auto_response_suppress_header', 'x_autoreply_header',
+                     'x_autorespond_header', 'x_failed_recipients_header', 'bounce_smtp_status',
+                     'raw_subject', 'subject', 'raw_record', 'snippet', 'size_estimate'] %}
+        {{ nexus.pg_gmail_first(c, latest) }} as {{ c }},
+        {% endfor %}
+        BOOL_OR(COALESCE(is_automated_or_bulk_message, FALSE)) as is_automated_or_bulk_message,
+        BOOL_OR(COALESCE(is_bounce_notification, FALSE)) as is_bounce_notification,
+        BOOL_OR(COALESCE(is_permanent_bounce, FALSE)) as is_permanent_bounce,
+        MAX(sent_at) as sent_at,
+        'gmail' as source,
+        MAX(_ingested_at) as _ingested_at,
+        MAX(_ingested_at) as _watermark_ingested_at,
+        -- The latest gmail_thread_id and _account, for joining with threads
+        {{ nexus.pg_gmail_first('gmail_thread_id', latest) }} as last_gmail_thread_id,
+        {{ nexus.pg_gmail_first('_account', latest) }} as _account,
+        -- {"email1": "message_id1", "email2": "message_id2"}
+        '{' || STRING_AGG('"' || _stream_id || '": "' || gmail_message_id || '"', ', ' ORDER BY _stream_id COLLATE "C", gmail_message_id COLLATE "C") || '}' as gmail_message_ids,
+        -- {"email1": "thread_id1", "email2": "thread_id2"}
+        '{' || STRING_AGG('"' || _stream_id || '": "' || gmail_thread_id || '"', ', ' ORDER BY _stream_id COLLATE "C", gmail_thread_id COLLATE "C") || '}' as gmail_thread_ids,
+        -- {"email1": ["label1","label2"], "email2": ["label3"]}
+        '{' || STRING_AGG('"' || _stream_id || '": ' || {{ nexus.pg_gmail_json_array_text('label_ids') }}, ', ' ORDER BY _stream_id COLLATE "C", gmail_message_id COLLATE "C") || '}' as label_ids,
+        jsonb_agg(label_ids) as label_id_arrays
+    FROM per_account_messages
+    WHERE message_id_header IS NOT NULL
+    GROUP BY message_id_header
+)
+
+SELECT
+    gm.message_id,
+    gm.sent_at,
+    pat.first_message_id_header as thread_id,
+    gm.subject,
+    gm.in_reply_to,
+    gm.auto_submitted_header,
+    gm.precedence_header,
+    gm.list_id_header,
+    gm.list_unsubscribe_header,
+    gm.x_auto_response_suppress_header,
+    gm.x_autoreply_header,
+    gm.x_autorespond_header,
+    gm.is_automated_or_bulk_message,
+    gm.x_failed_recipients_header,
+    gm.is_bounce_notification,
+    gm.is_permanent_bounce,
+    gm.bounce_smtp_status,
+    gm.raw_subject,
+    gm.raw_record,
+    gm.snippet,
+    gm.size_estimate,
+    gm.source,
+    gm._ingested_at,
+    gm._watermark_ingested_at,
+    gm.gmail_message_ids,
+    gm.gmail_thread_ids,
+    gm.label_ids,
+    {{ nexus.pg_gmail_distinct_strings('gm.label_id_arrays') }} as all_label_ids
+FROM grouped_messages gm
+LEFT JOIN per_account_threads pat
+    ON gm.last_gmail_thread_id = pat.gmail_thread_id
+    AND gm._account = pat._account
+{% else %}
 -- Cross-account normalized messages: Group per-account messages by message_id_header
 -- Join with per-account threads to get thread_id from first_message_id_header
 --
@@ -182,3 +289,4 @@ joined as (
 )
 
 select * from joined
+{% endif %}

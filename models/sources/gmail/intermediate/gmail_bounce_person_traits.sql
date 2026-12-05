@@ -164,7 +164,7 @@ traits as (
         'email' as identifier_type,
         email as identifier_value,
         'email_address_invalid_at' as trait_name,
-        cast(sent_at as {{ dbt.type_string() }}) as trait_value,
+        {% if target.type == 'postgres' %}{{ nexus.pg_bq_timestamp_text('sent_at') }}{% else %}cast(sent_at as {{ dbt.type_string() }}){% endif %} as trait_value,
         'gmail' as source,
         sent_at as occurred_at,
         _ingested_at
@@ -181,7 +181,7 @@ traits as (
         'email' as identifier_type,
         email as identifier_value,
         'email_address_invalid_reason' as trait_name,
-        TRIM(COALESCE(bounce_smtp_status || ' ', '') || SUBSTR(snippet, 1, 200)) as trait_value,
+        {% if target.type == 'postgres' %}{{ nexus.pg_bq_trim("COALESCE(bounce_smtp_status || ' ', '') || SUBSTR(snippet, 1, 200)") }}{% else %}TRIM(COALESCE(bounce_smtp_status || ' ', '') || SUBSTR(snippet, 1, 200)){% endif %} as trait_value,
         'gmail' as source,
         sent_at as occurred_at,
         _ingested_at
@@ -206,6 +206,23 @@ traits as (
 
 )
 
+{% if target.type == 'postgres' %}
+select distinct on (entity_trait_id)
+    entity_trait_id,
+    event_id,
+    entity_type,
+    identifier_type,
+    identifier_value,
+    trait_name,
+    trait_value,
+    source,
+    occurred_at,
+    _ingested_at
+from traits
+where trait_value is not null
+  and trait_value != ''
+order by entity_trait_id, occurred_at desc nulls last, _ingested_at desc nulls last
+{% else %}
 select
     entity_trait_id,
     event_id,
@@ -224,3 +241,4 @@ qualify row_number() over (
     partition by entity_trait_id
     order by occurred_at desc, _ingested_at desc
 ) = 1
+{% endif %}

@@ -7,7 +7,9 @@
 {% set has_non_er = non_er_types | length > 0 %}
 {% set er_trait_names = [] %}
 {% if has_er %}
-  {% set er_trait_names_raw = dbt_utils.get_column_values(ref('nexus_resolved_entity_traits'), 'trait_name') | default([]) %}
+  {# Postgres: the same most-frequent-first order, with a name tiebreak so
+     the entity's trait COLUMN order is the same on every build. #}
+  {% if target.type == 'postgres' %}{% set er_trait_names_raw = dbt_utils.get_column_values(ref('nexus_resolved_entity_traits'), 'trait_name', order_by='count(*) desc, trait_name collate "C"') | default([]) %}{% else %}{% set er_trait_names_raw = dbt_utils.get_column_values(ref('nexus_resolved_entity_traits'), 'trait_name') | default([]) %}{% endif %}
   {% for trait_name in er_trait_names_raw %}
     {% do er_trait_names.append(trait_name | replace(' ', '_') | lower) %}
   {% endfor %}
@@ -231,7 +233,7 @@ select
   {% endif %}
   {% endfor %}
   {% endif %}
-  current_timestamp() as _processed_at,
+  {{ nexus.now() }} as _processed_at,
   {% if has_er and has_non_er %}
   coalesce(
     uct._updated_at, ect._created_at,

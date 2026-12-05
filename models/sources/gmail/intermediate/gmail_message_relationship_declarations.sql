@@ -57,7 +57,12 @@ relationships AS (
 
 relationships_with_ids AS (
     SELECT
+        {% if target.type == 'postgres' -%}
+        {#- occurred_at is hashed as TEXT: write it as BigQuery prints a timestamp so the id is the same one. -#}
+        {{ nexus.create_nexus_id('relationship_declaration', ['event_id', 'entity_a_identifier', 'entity_b_identifier', 'entity_a_role', nexus.pg_bq_timestamp_text('occurred_at')]) }} as relationship_declaration_id,
+        {%- else -%}
         {{ nexus.create_nexus_id('relationship_declaration', ['event_id', 'entity_a_identifier', 'entity_b_identifier', 'entity_a_role', 'occurred_at']) }} as relationship_declaration_id,
+        {%- endif %}
         event_id,
         occurred_at,
         entity_a_identifier,

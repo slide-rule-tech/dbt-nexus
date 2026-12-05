@@ -84,7 +84,7 @@ unioned as (
 {% endif %}
 )
 
-select
+select{% if target.type == 'postgres' and is_incremental() %} {{ nexus.distinct_on('entity_participant_id') }}{% endif %}
   entity_participant_id,
   entity_type,
   event_id,
@@ -107,7 +107,7 @@ from unioned
 {% if is_incremental() %}
 {# Append and repoint can emit the same id in one batch (they agree on the
    destination entity) — keep one deterministically. #}
-qualify row_number() over (partition by entity_participant_id order by entity_id) = 1
+{% if target.type == 'postgres' %}{{ nexus.first_row_order_by('entity_participant_id', 'entity_id') }}{% else %}qualify row_number() over (partition by entity_participant_id order by entity_id) = 1{% endif %}
 {% endif %}
 
 {% else %}

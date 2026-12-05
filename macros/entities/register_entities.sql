@@ -24,6 +24,30 @@
      updated_at_column: Optional source column with the entity's last-updated timestamp
 #}
 
+{% if target.type == 'postgres' %}
+SELECT
+    {{ nexus.create_nexus_id('entity', [source_id_column, "'" ~ source ~ "'"]) }} as entity_id,
+    '{{ entity_type }}' as entity_type,
+    '{{ source }}' as source,
+    CAST({{ source_id_column }} AS TEXT) as source_id,
+    {% for col in trait_columns %}
+    {{ col }},
+    {% endfor %}
+    {% if created_at_column %}
+    CAST({{ created_at_column }} AS TIMESTAMPTZ) as _source_created_at,
+    {% else %}
+    CAST(NULL AS TIMESTAMPTZ) as _source_created_at,
+    {% endif %}
+    {% if updated_at_column %}
+    CAST({{ updated_at_column }} AS TIMESTAMPTZ) as _source_updated_at,
+    {% else %}
+    CAST(NULL AS TIMESTAMPTZ) as _source_updated_at,
+    {% endif %}
+    CURRENT_TIMESTAMP as _registered_at
+FROM {{ ref(source_model) }}
+WHERE {{ source_id_column }} IS NOT NULL
+
+{% else %}
 SELECT
     {{ nexus.create_nexus_id('entity', [source_id_column, "'" ~ source ~ "'"]) }} as entity_id,
     '{{ entity_type }}' as entity_type,
@@ -46,4 +70,5 @@ SELECT
 FROM {{ ref(source_model) }}
 WHERE {{ source_id_column }} IS NOT NULL
 
+{% endif %}
 {% endmacro %}

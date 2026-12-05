@@ -93,6 +93,14 @@ SELECT
                         {'column_name': '{{ col.name }}', 'column_type': '{{ col.type }}'}{% if not loop.last %},{% endif %}
                         {% endfor %}
                     ]) AS VARCHAR)
+                {% elif target.type == 'postgres' %}
+                    {#- The same compact JSON text BigQuery's TO_JSON_STRING writes
+                        (jsonb's own text adds spaces), built at compile time. -#}
+                    {%- set pg_items = [] -%}
+                    {%- for col in columns -%}
+                        {%- do pg_items.append('{"column_name":' ~ (col.name | tojson) ~ ',"column_type":' ~ (col.type | tojson) ~ '}') -%}
+                    {%- endfor %}
+                    '{{ ('[' ~ pg_items | join(',') ~ ']') | replace("'", "''") }}'
                 {% else %}
                     TO_JSON_STRING([
                         {% for col in columns %}

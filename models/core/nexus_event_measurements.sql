@@ -56,11 +56,20 @@ GROUP BY event_id, occurred_at, source
 {% else %}
 
 -- No measurements found - return empty result set
+{% if target.type == 'postgres' %}
+SELECT
+    CAST(NULL AS text) as event_id,
+    CAST(NULL AS timestamptz) as occurred_at,
+    CAST(NULL AS text) as source
+FROM (SELECT 1) AS _one
+WHERE 1 = 0
+{% else %}
 SELECT
     CAST(NULL AS STRING) as event_id,
     CAST(NULL AS TIMESTAMP) as occurred_at,
     CAST(NULL AS STRING) as source
 FROM (SELECT 1)
 WHERE 1 = 0
+{% endif %}
 
 {% endif %}

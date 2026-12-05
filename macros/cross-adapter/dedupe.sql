@@ -17,6 +17,8 @@
     it) for compiled-SQL readability. On DuckDB (and as the safe
     default) we emit the subquery form, using `* EXCLUDE(__nexus_rn)`
     on duck and `* EXCEPT(__nexus_rn)` on BigQuery for `cols='*'`.
+    Postgres gets `SELECT DISTINCT ON (<pkey>) ... ORDER BY <pkey>,
+    <tiebreak>`.
 
     Args:
       source: CTE name or {{ ref('...') }} expression (string)
@@ -29,6 +31,13 @@
 {%- if target.type == 'snowflake' or target.type == 'bigquery' -%}
 select {{ cols }} from {{ source }}
 qualify row_number() over (partition by {{ partition_by }} order by {{ order_by }}) = 1
+{%- elif target.type == 'postgres' -%}
+{#- Postgres has neither QUALIFY nor `* EXCLUDE`; DISTINCT ON is its native
+    first-row-per-key and leaves no helper column behind. NULLs are ordered
+    the way BigQuery orders them (see nexus.first_row_order_by). -#}
+select distinct on ({{ partition_by }}) {{ cols }}
+from {{ source }}
+{{ nexus.first_row_order_by(partition_by, order_by) }}
 {%- else -%}
 select
   {%- if cols == '*' %} * exclude(__nexus_rn)

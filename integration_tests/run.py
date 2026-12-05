@@ -23,8 +23,15 @@ Usage:
     python3 integration_tests/run.py            # all scenarios
     python3 integration_tests/run.py accretion  # one scenario
     python3 integration_tests/run.py --keep-going
+    python3 integration_tests/run.py --target postgres
 The per-scenario databases are left behind for inspection:
     duckdb integration_tests/target/scenarios/<scenario>.duckdb
+
+Postgres (experimental dialect): `--target postgres` runs the same scenarios
+against a Postgres 16+ server, one schema per scenario (`nexus_it_<scenario>`,
+dropped and recreated at the start of the scenario; the compat functions go
+to `nexus_it_compat`). Connection: IT_PG_HOST / IT_PG_PORT / IT_PG_USER /
+IT_PG_PASSWORD / IT_PG_DBNAME (defaults localhost:5432 postgres/postgres).
 """
 
 import argparse
@@ -56,6 +63,8 @@ def _find_dbt():
 
 
 DBT_EXE = _find_dbt()
+TARGET = "duck"  # set from --target in main()
+PG_SCHEMA_PREFIX = "nexus_it_"
 SEED_CSV = IT_DIR / "seeds" / "it_identifier_rows.csv"
 SCENARIO_DB_DIR = IT_DIR / "target" / "scenarios"
 
@@ -178,6 +187,45 @@ def read_scenarios():
     return {s: sorted(ts) for s, ts in steps.items()}
 
 
+def pg_schema(db_path):
+    """Postgres: the per-scenario schema, derived from the scenario db name."""
+    return PG_SCHEMA_PREFIX + Path(db_path).stem.lstrip("_")
+
+
+def pg_connect():
+    import psycopg2
+
+    con = psycopg2.connect(
+        host=os.environ.get("IT_PG_HOST", "localhost"),
+        port=int(os.environ.get("IT_PG_PORT", "5432")),
+        user=os.environ.get("IT_PG_USER", "postgres"),
+        password=os.environ.get("IT_PG_PASSWORD", "postgres"),
+        dbname=os.environ.get("IT_PG_DBNAME", "postgres"),
+    )
+    con.autocommit = True
+    return con
+
+
+def reset_scenario_db(db_path):
+    """Start a scenario from nothing: delete the DuckDB file, or drop the
+    scenario's Postgres schemas (only ever ones under PG_SCHEMA_PREFIX)."""
+    if TARGET == "postgres":
+        schema = pg_schema(db_path)
+        con = pg_connect()
+        try:
+            with con.cursor() as cur:
+                # the package's demo seeds land in <schema>_demo_raw
+                for s in (schema, schema + "_demo_raw"):
+                    cur.execute(f'drop schema if exists "{s}" cascade')
+        finally:
+            con.close()
+        return
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    for stale in (db_path, Path(str(db_path) + ".wal")):
+        if stale.exists():
+            stale.unlink()
+
+
 def dbt(args, db_path, extra_vars=None, quiet=True):
     cmd = [DBT_EXE, "--no-use-colors", *args]
     if extra_vars:
@@ -185,6 +233,8 @@ def dbt(args, db_path, extra_vars=None, quiet=True):
     env = os.environ.copy()
     env["DBT_PROFILES_DIR"] = str(IT_DIR)
     env["IT_DB_PATH"] = str(db_path)
+    env["IT_TARGET"] = TARGET
+    env["IT_PG_SCHEMA"] = pg_schema(db_path)
     proc = subprocess.run(cmd, cwd=IT_DIR, env=env, capture_output=True, text=True)
     if proc.returncode != 0:
         tail = "\n".join((proc.stdout + proc.stderr).splitlines()[-40:])
@@ -193,6 +243,17 @@ def dbt(args, db_path, extra_vars=None, quiet=True):
 
 
 def query(db_path, sql):
+    """Run a read-only query. SQL is written against `main.<table>` (the
+    DuckDB schema); on Postgres `main.` is rewritten to the scenario schema."""
+    if TARGET == "postgres":
+        con = pg_connect()
+        try:
+            with con.cursor() as cur:
+                cur.execute(sql.replace("main.", f'"{pg_schema(db_path)}".'))
+                return cur.fetchall()
+        finally:
+            con.close()
+
     import duckdb
 
     con = duckdb.connect(str(db_path), read_only=True)
@@ -302,10 +363,7 @@ def assert_expectations(exp, final, db_path, scenario):
 
 def run_scenario(scenario, steps):
     db_path = SCENARIO_DB_DIR / f"{scenario}.duckdb"
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    for stale in (db_path, Path(str(db_path) + ".wal")):
-        if stale.exists():
-            stale.unlink()
+    reset_scenario_db(db_path)
 
     exp = EXPECT.get(scenario, {})
     log(f"scenario: {scenario} ({len(steps)} steps)")
@@ -361,7 +419,15 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("scenarios", nargs="*", help="subset of scenarios to run")
     ap.add_argument("--keep-going", action="store_true", help="run all even after a failure")
+    ap.add_argument(
+        "--target",
+        choices=["duck", "postgres"],
+        default=os.environ.get("IT_TARGET", "duck"),
+        help="dbt target to run against (default: duck)",
+    )
     args = ap.parse_args()
+    global TARGET
+    TARGET = args.target
 
     all_scenarios = read_scenarios()
     selected = args.scenarios or sorted(all_scenarios)
@@ -392,7 +458,10 @@ def main():
         log(f"✗ {len(failures)}/{len(selected)} scenario(s) failed: {sorted(failures)}")
         sys.exit(1)
     log(f"✓ all {len(selected)} scenario(s) green")
-    log(f"  inspect: duckdb {SCENARIO_DB_DIR}/<scenario>.duckdb")
+    if TARGET == "postgres":
+        log(f"  inspect: schemas {PG_SCHEMA_PREFIX}<scenario>")
+    else:
+        log(f"  inspect: duckdb {SCENARIO_DB_DIR}/<scenario>.duckdb")
 
 
 if __name__ == "__main__":

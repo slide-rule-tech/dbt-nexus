@@ -33,7 +33,7 @@ with source_data as (
     {% if role_column is not none %}
     {{ role_column }} as role,
     {% else %}
-    cast(null as string) as role,
+    cast(null as {{ nexus.string_type() }}) as role,
     {% endif %}
     {% for add_col in additional_columns %}
     {{ add_col }},
@@ -68,7 +68,7 @@ with source_data as (
     {% if role_column is not none %}
     role,
     {% else %}
-    cast(null as string) as role,
+    cast(null as {{ nexus.string_type() }}) as role,
     {% endif %}
     {% for add_col in additional_columns %}
     {{ add_col.split(' as ')[1] if ' as ' in add_col else add_col }}{% if not loop.last %},{% endif %}
